@@ -8,98 +8,123 @@ All colors MUST be HSL.
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* Soft pastel theme for SyncUp */
+    --background: 30 40% 98%;
+    --foreground: 280 15% 25%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 280 15% 25%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 280 15% 25%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    /* Soft peach - primary brand color */
+    --primary: 16 85% 75%;
+    --primary-foreground: 280 15% 25%;
+    --primary-light: 16 90% 85%;
+    --primary-glow: 16 95% 90%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    /* Mint green - success states */
+    --success: 138 65% 75%;
+    --success-foreground: 280 15% 25%;
+    --success-light: 138 70% 85%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    /* Lavender - accent color */
+    --accent: 258 65% 80%;
+    --accent-foreground: 280 15% 25%;
+    --accent-light: 258 70% 88%;
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --secondary: 30 30% 95%;
+    --secondary-foreground: 280 15% 25%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --muted: 30 20% 94%;
+    --muted-foreground: 280 10% 50%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    --destructive: 0 75% 65%;
+    --destructive-foreground: 0 0% 100%;
 
-    --radius: 0.5rem;
+    --border: 30 25% 90%;
+    --input: 30 25% 92%;
+    --ring: 16 85% 75%;
 
-    --sidebar-background: 0 0% 98%;
+    --radius: 1rem;
 
-    --sidebar-foreground: 240 5.3% 26.1%;
-
-    --sidebar-primary: 240 5.9% 10%;
-
-    --sidebar-primary-foreground: 0 0% 98%;
-
-    --sidebar-accent: 240 4.8% 95.9%;
-
-    --sidebar-accent-foreground: 240 5.9% 10%;
-
-    --sidebar-border: 220 13% 91%;
-
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    /* Gradients for cards and hero sections */
+    --gradient-primary: linear-gradient(135deg, hsl(16 90% 85%), hsl(258 70% 88%));
+    --gradient-success: linear-gradient(135deg, hsl(138 70% 85%), hsl(16 90% 85%));
+    --gradient-soft: linear-gradient(180deg, hsl(30 40% 98%), hsl(258 30% 96%));
+    
+    /* Shadows with primary color */
+    --shadow-soft: 0 4px 16px -4px hsl(16 85% 75% / 0.15);
+    --shadow-glow: 0 0 24px hsl(16 95% 90% / 0.4);
+    
+    /* Transitions */
+    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    --background: 280 20% 12%;
+    --foreground: 30 40% 95%;
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+    --card: 280 15% 15%;
+    --card-foreground: 30 40% 95%;
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 280 15% 15%;
+    --popover-foreground: 30 40% 95%;
 
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary: 16 75% 65%;
+    --primary-foreground: 0 0% 100%;
+    --primary-light: 16 70% 55%;
+    --primary-glow: 16 65% 45%;
 
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
+    --success: 138 55% 60%;
+    --success-foreground: 0 0% 100%;
+    --success-light: 138 50% 50%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 258 55% 70%;
+    --accent-foreground: 0 0% 100%;
+    --accent-light: 258 50% 60%;
 
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --secondary: 280 15% 20%;
+    --secondary-foreground: 30 40% 95%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    --muted: 280 10% 25%;
+    --muted-foreground: 30 20% 70%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --destructive: 0 65% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 280 15% 22%;
+    --input: 280 15% 22%;
+    --ring: 16 75% 65%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(16 70% 55%), hsl(258 50% 60%));
+    --gradient-success: linear-gradient(135deg, hsl(138 50% 50%), hsl(16 70% 55%));
+    --gradient-soft: linear-gradient(180deg, hsl(280 20% 12%), hsl(258 20% 18%));
+    
+    --shadow-soft: 0 4px 16px -4px hsl(0 0% 0% / 0.3);
+    --shadow-glow: 0 0 24px hsl(16 75% 65% / 0.2);
   }
 }
 
 @layer base {
+  @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap');
+
   * {
     @apply border-border;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    font-family: 'Nunito', system-ui, -apple-system, sans-serif;
+  }
+
+  /* Smooth animations */
+  * {
+    transition: var(--transition-smooth);
+  }
+
+  button, a, input {
+    transition: var(--transition-smooth);
   }
 }
