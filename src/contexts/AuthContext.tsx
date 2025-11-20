@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase, Profile } from "@/lib/supabase";
-import { useNavigate } from "react-router-dom";
 
 type AuthContextType = {
   user: User | null;
