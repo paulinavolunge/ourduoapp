@@ -4,96 +4,130 @@
 
 @layer base {
   :root {
-    /* Tactile Editorial Party Deck palette */
-    --background: 36 45% 97%;
-    --foreground: 228 28% 14%;
+    /* Soft, playful, high-contrast SyncUp foundation (inspired by original peach/blush/lavender charm) */
+    --background: 20 60% 98%;
+    --foreground: 274 36% 18%;
 
     --card: 0 0% 100%;
-    --card-foreground: 228 28% 14%;
+    --card-foreground: 274 36% 18%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 228 28% 14%;
+    --popover-foreground: 274 36% 18%;
 
-    /* Primary — Warm Coral Terracotta (default / Couples) */
-    --primary: 10 76% 48%;
+    /* Primary — Warm Coral Blush */
+    --primary: 347 82% 58%;
     --primary-foreground: 0 0% 100%;
-    --primary-light: 12 88% 94%;
-    --primary-glow: 10 80% 56%;
+    --primary-light: 350 100% 95%;
+    --primary-glow: 16 95% 74%;
 
-    /* Success — Forest Teal (Family & Hit states) */
-    --success: 164 72% 28%;
+    /* Success — Mint Emerald */
+    --success: 160 72% 33%;
     --success-foreground: 0 0% 100%;
-    --success-light: 160 55% 92%;
+    --success-light: 156 70% 92%;
 
-    /* Accent — Electric Cobalt (Friends) */
-    --accent: 222 80% 50%;
+    /* Accent — Soft Lavender / Electric Purple */
+    --accent: 266 78% 58%;
     --accent-foreground: 0 0% 100%;
-    --accent-light: 222 90% 94%;
+    --accent-light: 266 95% 95%;
 
-    /* Marigold highlight for awards, timers & family warmth */
-    --marigold: 34 92% 46%;
-    --marigold-foreground: 228 28% 14%;
-    --marigold-light: 40 94% 92%;
+    /* Sunshine yellow / warm gold */
+    --marigold: 42 96% 52%;
+    --marigold-foreground: 274 38% 16%;
+    --marigold-light: 48 100% 91%;
 
-    /* Dark-ink Privacy Curtain */
-    --curtain: 228 26% 12%;
-    --curtain-surface: 228 22% 18%;
-    --curtain-foreground: 36 45% 97%;
+    /* Fallback curtain colors */
+    --curtain: 268 42% 17%;
+    --curtain-surface: 268 32% 24%;
+    --curtain-foreground: 28 60% 98%;
 
-    --secondary: 34 32% 92%;
-    --secondary-foreground: 228 28% 14%;
+    --secondary: 330 35% 94%;
+    --secondary-foreground: 274 36% 20%;
 
-    --muted: 34 24% 92%;
-    --muted-foreground: 228 14% 40%;
+    --muted: 280 24% 94%;
+    --muted-foreground: 274 16% 38%;
 
-    --destructive: 0 74% 48%;
+    --destructive: 0 74% 52%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 32 24% 84%;
-    --input: 32 24% 82%;
-    --ring: 10 76% 48%;
+    --border: 320 26% 89%;
+    --input: 320 24% 87%;
+    --ring: 347 82% 58%;
 
-    --radius: 1.125rem;
+    --radius: 1.25rem;
 
-    /* Kept for backward compatibility with existing cloud routes */
-    --gradient-primary: linear-gradient(135deg, hsl(10 76% 48%), hsl(22 86% 52%));
-    --gradient-success: linear-gradient(135deg, hsl(164 72% 28%), hsl(164 60% 36%));
-    --gradient-soft: linear-gradient(180deg, hsl(36 45% 97%), hsl(32 38% 94%));
+    /* Default gradients (Couples peach-blush-lavender) */
+    --gradient-primary: linear-gradient(135deg, #ff8f7a 0%, #f45f8c 54%, #a855f7 100%);
+    --gradient-success: linear-gradient(135deg, #10b981 0%, #14b8a6 100%);
+    --gradient-soft: linear-gradient(180deg, #fff8f5 0%, #fdf2f8 52%, #f4efff 100%);
 
-    --shadow-soft: 0 6px 20px -8px hsl(228 28% 14% / 0.14);
-    --shadow-glow: 0 8px 24px -10px hsl(10 76% 48% / 0.35);
-    --shadow-lip: 0 4px 0 hsl(32 22% 81%);
+    --shadow-soft: 0 10px 30px -12px rgba(42, 23, 59, 0.14);
+    --shadow-glow: 0 12px 28px -10px rgba(244, 95, 140, 0.45);
   }
 
-  /* Audience theme overrides applied cleanly to game container */
+  /* COUPLES: Peach, Blush, Lavender */
   [data-audience="couples"] {
-    --aud-ink: 10 76% 48%;
-    --aud-ink-deep: 10 78% 36%;
-    --aud-tint: 12 88% 95%;
-    --aud-tint-strong: 12 82% 88%;
-    --aud-lip: 10 72% 35%;
-    --aud-on-ink: 0 0% 100%;
-    --ring: 10 76% 48%;
+    --aud-bg-wash: radial-gradient(circle at 12% 6%, rgba(255, 180, 152, 0.38) 0%, transparent 45%),
+      radial-gradient(circle at 92% 14%, rgba(216, 180, 254, 0.36) 0%, transparent 44%),
+      linear-gradient(180deg, #fff8f5 0%, #fdf1f6 52%, #f4efff 100%);
+    --aud-gradient: linear-gradient(135deg, #ff8b73 0%, #ec4880 54%, #9b51e0 100%);
+    --aud-tint-gradient: linear-gradient(135deg, #ffe7df 0%, #fce4ef 55%, #f2e8ff 100%);
+    --aud-curtain-bg: radial-gradient(circle at 50% 28%, #5b2e6e 0%, #2d183f 56%, #1d102a 100%);
+    --aud-ink: #b92d62;
+    --aud-solid: #df3f78;
+    --aud-ink-dark: #2a173b;
+    --aud-border-soft: #f2cde0;
+    --aud-border-active: #df3f78;
+    --aud-glow: 0 12px 28px -8px rgba(223, 63, 120, 0.42);
+    --aud-cta-lip: #9f2552;
+    --aud-accent-pill: #fef08a;
+    --aud-accent-pill-ink: #2a173b;
+    --aud-blob-a: #ffb49e;
+    --aud-blob-b: #d8b4fe;
+    --aud-card-tint: #fff2f6;
   }
 
+  /* FRIENDS: Electric Purple, Vibrant Blue */
   [data-audience="friends"] {
-    --aud-ink: 222 80% 50%;
-    --aud-ink-deep: 222 80% 36%;
-    --aud-tint: 222 92% 95%;
-    --aud-tint-strong: 222 84% 88%;
-    --aud-lip: 222 76% 35%;
-    --aud-on-ink: 0 0% 100%;
-    --ring: 222 80% 50%;
+    --aud-bg-wash: radial-gradient(circle at 10% 8%, rgba(167, 139, 250, 0.34) 0%, transparent 46%),
+      radial-gradient(circle at 90% 18%, rgba(96, 165, 250, 0.32) 0%, transparent 45%),
+      linear-gradient(180deg, #f6f5ff 0%, #eef2ff 54%, #e9f2ff 100%);
+    --aud-gradient: linear-gradient(135deg, #7c3aed 0%, #4f46e5 52%, #2563eb 100%);
+    --aud-tint-gradient: linear-gradient(135deg, #ede9fe 0%, #e0e7ff 55%, #dbeafe 100%);
+    --aud-curtain-bg: radial-gradient(circle at 50% 28%, #3b2d8a 0%, #1d1b54 56%, #111133 100%);
+    --aud-ink: #4f2cc7;
+    --aud-solid: #5b3df5;
+    --aud-ink-dark: #16183a;
+    --aud-border-soft: #cfd4fc;
+    --aud-border-active: #5b3df5;
+    --aud-glow: 0 12px 28px -8px rgba(79, 70, 229, 0.42);
+    --aud-cta-lip: #3620a8;
+    --aud-accent-pill: #fde047;
+    --aud-accent-pill-ink: #16183a;
+    --aud-blob-a: #c4b5fd;
+    --aud-blob-b: #93c5fd;
+    --aud-card-tint: #f2f1ff;
   }
 
+  /* FAMILY: Mint, Sunshine Yellow, Turquoise */
   [data-audience="family"] {
-    --aud-ink: 164 72% 28%;
-    --aud-ink-deep: 164 74% 20%;
-    --aud-tint: 160 55% 93%;
-    --aud-tint-strong: 160 48% 85%;
-    --aud-lip: 164 70% 19%;
-    --aud-on-ink: 0 0% 100%;
-    --ring: 164 72% 28%;
+    --aud-bg-wash: radial-gradient(circle at 10% 8%, rgba(110, 231, 183, 0.36) 0%, transparent 46%),
+      radial-gradient(circle at 90% 14%, rgba(253, 224, 71, 0.34) 0%, transparent 42%),
+      linear-gradient(180deg, #effdf8 0%, #edfbfa 55%, #fefce8 100%);
+    --aud-gradient: linear-gradient(135deg, #059669 0%, #0d9488 55%, #0284c7 100%);
+    --aud-tint-gradient: linear-gradient(135deg, #d1fae5 0%, #ccfbf1 54%, #fef9c3 100%);
+    --aud-curtain-bg: radial-gradient(circle at 50% 28%, #0f5f5c 0%, #0d3a3f 56%, #082328 100%);
+    --aud-ink: #0a6d5c;
+    --aud-solid: #0d9488;
+    --aud-ink-dark: #0d2f2b;
+    --aud-border-soft: #b2ebe0;
+    --aud-border-active: #0a8274;
+    --aud-glow: 0 12px 28px -8px rgba(13, 148, 136, 0.42);
+    --aud-cta-lip: #065f54;
+    --aud-accent-pill: #fde047;
+    --aud-accent-pill-ink: #0d2f2b;
+    --aud-blob-a: #6ee7b7;
+    --aud-blob-b: #fde047;
+    --aud-card-tint: #f0fdf9;
   }
 
   * {
@@ -107,68 +141,101 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow-x: hidden;
   }
 }
 
 @layer utilities {
   .font-display {
-    font-family: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+    font-family: "Fredoka", system-ui, -apple-system, sans-serif;
   }
 
-  /* Subtle warm cardstock grain texture */
-  .bg-paper {
-    background-color: hsl(var(--background));
-    background-image:
-      radial-gradient(hsl(32 24% 82% / 0.45) 0.75px, transparent 0.75px);
-    background-size: 18px 18px;
+  /* Lush soft audience backdrop */
+  .aud-surface {
+    background-image: var(--aud-bg-wash);
+    color: var(--aud-ink-dark);
   }
 
-  .card-tactile {
-    background-color: hsl(var(--card));
-    border: 2px solid hsl(var(--border));
-    box-shadow: 0 4px 0 hsl(32 22% 83%), 0 10px 24px -14px hsl(228 28% 14% / 0.16);
+  .aud-curtain {
+    background-image: var(--aud-curtain-bg);
+    color: #fff9f2;
   }
 
-  .card-tactile-flat {
-    background-color: hsl(var(--card));
-    border: 2px solid hsl(var(--border));
-    box-shadow: 0 2px 0 hsl(32 22% 84%);
+  .aud-gradient-bg {
+    background-image: var(--aud-gradient);
+    color: #ffffff;
   }
 
-  .btn-tactile {
-    transition: transform 110ms ease, box-shadow 110ms ease, background-color 150ms ease, border-color 150ms ease;
-    box-shadow: 0 4px 0 hsl(var(--aud-lip, 32 22% 76%));
+  .aud-tint-bg {
+    background-image: var(--aud-tint-gradient);
+    color: var(--aud-ink-dark);
   }
 
-  .btn-tactile:hover:not(:disabled) {
-    filter: brightness(1.03);
+  .aud-text {
+    color: var(--aud-ink);
   }
 
-  .btn-tactile:active:not(:disabled) {
+  .aud-ink-dark {
+    color: var(--aud-ink-dark);
+  }
+
+  .aud-accent-pill {
+    background-color: var(--aud-accent-pill);
+    color: var(--aud-accent-pill-ink);
+  }
+
+  /* Soft depth cards (no harsh wireframe boxes) */
+  .soft-card {
+    background-color: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1.5px solid var(--aud-border-soft, rgba(255, 255, 255, 0.9));
+    box-shadow: 0 12px 30px -14px rgba(42, 23, 59, 0.16), 0 3px 0 rgba(42, 23, 59, 0.04);
+  }
+
+  .soft-card-active {
+    background-image: var(--aud-tint-gradient);
+    border: 2px solid var(--aud-border-active);
+    box-shadow: var(--aud-glow), 0 3px 0 var(--aud-border-active);
+  }
+
+  .soft-cta {
+    background-image: var(--aud-gradient);
+    color: #ffffff;
+    box-shadow: 0 5px 0 var(--aud-cta-lip), var(--aud-glow);
+    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease, filter 120ms ease;
+  }
+
+  .soft-cta:hover:not(:disabled) {
+    filter: brightness(1.04);
+  }
+
+  .soft-cta:active:not(:disabled) {
     transform: translateY(3px);
-    box-shadow: 0 1px 0 hsl(var(--aud-lip, 32 22% 76%));
+    box-shadow: 0 2px 0 var(--aud-cta-lip), 0 6px 14px -6px rgba(42, 23, 59, 0.3);
   }
 
-  .btn-tactile-neutral {
-    transition: transform 110ms ease, box-shadow 110ms ease, background-color 150ms ease, border-color 150ms ease;
-    box-shadow: 0 3px 0 hsl(32 22% 81%);
+  .soft-pill-btn {
+    background-color: rgba(255, 255, 255, 0.9);
+    border: 1.5px solid var(--aud-border-soft, hsl(var(--border)));
+    box-shadow: 0 6px 18px -10px rgba(42, 23, 59, 0.18), 0 2px 0 rgba(42, 23, 59, 0.05);
+    transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease;
   }
 
-  .btn-tactile-neutral:active:not(:disabled) {
-    transform: translateY(2px);
-    box-shadow: 0 1px 0 hsl(32 22% 81%);
+  .soft-pill-btn:active:not(:disabled) {
+    transform: scale(0.96);
   }
 
-  .btn-tactile-dark {
-    transition: transform 110ms ease, box-shadow 110ms ease, background-color 150ms ease;
-    box-shadow: 0 4px 0 hsl(228 30% 6%);
+  .curtain-cta {
+    background-image: linear-gradient(135deg, #fde047 0%, #fbbf24 55%, #f59e0b 100%);
+    color: #21162c;
+    box-shadow: 0 5px 0 #b45309, 0 12px 26px -8px rgba(251, 191, 36, 0.55);
+    transition: transform 120ms ease, box-shadow 120ms ease;
   }
 
-  .btn-tactile-dark:active:not(:disabled) {
+  .curtain-cta:active:not(:disabled) {
     transform: translateY(3px);
-    box-shadow: 0 1px 0 hsl(228 30% 6%);
+    box-shadow: 0 2px 0 #b45309;
   }
 
   .safe-bottom {
@@ -179,29 +246,11 @@
     padding-top: max(0.75rem, env(safe-area-inset-top));
   }
 
-  .aud-bg {
-    background-color: hsl(var(--aud-ink));
-    color: hsl(var(--aud-on-ink));
-  }
-
-  .aud-tint-bg {
-    background-color: hsl(var(--aud-tint));
-    color: hsl(var(--aud-ink-deep));
-  }
-
-  .aud-text {
-    color: hsl(var(--aud-ink));
-  }
-
-  .aud-text-deep {
-    color: hsl(var(--aud-ink-deep));
-  }
-
-  .aud-border {
-    border-color: hsl(var(--aud-ink));
-  }
-
-  .aud-soft-border {
-    border-color: hsl(var(--aud-tint-strong));
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }

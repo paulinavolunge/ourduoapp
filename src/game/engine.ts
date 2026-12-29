@@ -1,4 +1,5 @@
 import { createEmptyPlayerStats } from "@/game/awards";
+import { pickCommentary } from "@/game/commentary";
 import { drawSessionDeck } from "@/game/deck";
 import {
   AUDIENCE_LIMITS,
@@ -10,6 +11,7 @@ import {
   type BlitzPromptBreakdown,
   type BlitzRoundResult,
   type BlitzSubmission,
+  type GameLength,
   type GameMode,
   type GameQuestion,
   type GameSessionState,
@@ -19,6 +21,7 @@ import {
   type MindReaderSubmission,
   type MostLikelyRoundResult,
   type MostLikelySubmission,
+  type PlayableCardMode,
   type Player,
   type PlayerStats,
   type TurnActor,
@@ -45,9 +48,22 @@ export function computeBlitzSpeedBonus(elapsedMs: number): number {
   return Math.round(((BLITZ_TIMER_MS - clamped) / BLITZ_TIMER_MS) * BLITZ_MAX_SPEED_BONUS);
 }
 
+export function getActiveRoundMode(session: GameSessionState): PlayableCardMode {
+  if (session.mode === "party_mix") {
+    return session.questions[session.roundIndex]?.mode ?? "hot_seat";
+  }
+  return session.mode;
+}
+
+export function isFinaleBonusRound(session: GameSessionState): boolean {
+  if (session.mode === "this_or_that") return false;
+  return session.totalRounds >= 3 && session.roundIndex === session.totalRounds - 1;
+}
+
 export interface CreateSessionInput {
   audience: Audience;
   mode: GameMode;
+  gameLength?: GameLength;
   players: Player[];
   allQuestions: GameQuestion[];
   seenIds?: string[];
@@ -94,14 +110,14 @@ export function validatePlayerCount(audience: Audience, count: number): string |
 }
 
 export function buildTurnQueue(
-  mode: GameMode,
+  cardMode: PlayableCardMode,
   players: Player[],
   roundIndex: number
 ): TurnActor[] {
   const n = players.length;
   if (n < 2) return [];
 
-  if (mode === "hot_seat") {
+  if (cardMode === "hot_seat") {
     const hotSeatIdx = roundIndex % n;
     const queue: TurnActor[] = [
       { playerId: players[hotSeatIdx].id, role: "hot_seat" },
@@ -117,7 +133,7 @@ export function buildTurnQueue(
     return queue;
   }
 
-  if (mode === "most_likely_to") {
+  if (cardMode === "most_likely_to") {
     const startIdx = roundIndex % n;
     return Array.from({ length: n }, (_, offset) => ({
       playerId: players[(startIdx + offset) % n].id,
@@ -125,8 +141,7 @@ export function buildTurnQueue(
     }));
   }
 
-  if (mode === "mind_reader") {
-    // Rotating derangement: targetIndex is always != playerIndex and rotates each round
+  if (cardMode === "mind_reader") {
     const step = (roundIndex % (n - 1)) + 1;
     const startIdx = roundIndex % n;
     return Array.from({ length: n }, (_, offset) => {
@@ -140,18 +155,21 @@ export function buildTurnQueue(
     });
   }
 
-  if (mode === "this_or_that") {
-    return players.map((p) => ({
-      playerId: p.id,
-      role: "blitz_runner" as const,
-    }));
-  }
-
-  return [];
+  return players.map((p) => ({
+    playerId: p.id,
+    role: "blitz_runner" as const,
+  }));
 }
 
 export function createSession(input: CreateSessionInput): CreateSessionOutput {
-  const { audience, mode, allQuestions, seenIds = [], rng = Math.random } = input;
+  const {
+    audience,
+    mode,
+    gameLength = "quick",
+    allQuestions,
+    seenIds = [],
+    rng = Math.random,
+  } = input;
   const players = sanitizePlayers(audience, input.players);
   const validationError = validatePlayerCount(audience, players.length);
   if (validationError) {
@@ -159,8 +177,10 @@ export function createSession(input: CreateSessionInput): CreateSessionOutput {
   }
 
   const modeMeta = GAME_MODES.find((m) => m.id === mode);
-  const requestedRounds = input.requestedRounds ?? modeMeta?.defaultRounds ?? 6;
-  const { deck, updatedSeenIds, exhaustedReshuffle } = drawSessionDeck(
+  const defaultLen =
+    gameLength === "full" ? modeMeta?.fullRounds ?? 6 : modeMeta?.quickRounds ?? 3;
+  const requestedRounds = input.requestedRounds ?? defaultLen;
+  const { deck, reserve, updatedSeenIds, exhaustedReshuffle } = drawSessionDeck(
     allQuestions,
     audience,
     mode,
@@ -180,17 +200,21 @@ export function createSession(input: CreateSessionInput): CreateSessionOutput {
     stats[player.id] = createEmptyPlayerStats();
   }
 
+  const firstCardMode: PlayableCardMode = mode === "party_mix" ? deck[0].mode : mode;
+
   const session: GameSessionState = {
     id: `sess-${Date.now()}-${Math.floor(rng() * 1e6)}`,
     audience,
     mode,
+    gameLength,
     players,
     questions: deck,
+    reserveQuestions: reserve,
     exhaustedReshuffle,
     roundIndex: 0,
     totalRounds: deck.length,
     phase: "HANDOFF",
-    turnQueue: buildTurnQueue(mode, players, 0),
+    turnQueue: buildTurnQueue(firstCardMode, players, 0),
     turnIndex: 0,
     turnToken: 1,
     submissions: {},
@@ -198,6 +222,7 @@ export function createSession(input: CreateSessionInput): CreateSessionOutput {
     stats,
     roundHistory: [],
     lastResult: null,
+    usedCommentaries: [],
     createdAt: Date.now(),
   };
 
@@ -210,6 +235,51 @@ export function getCurrentActor(session: GameSessionState): TurnActor | null {
 
 export function getCurrentQuestion(session: GameSessionState): GameQuestion | null {
   return session.questions[session.roundIndex] ?? null;
+}
+
+export function canSkipQuestion(session: GameSessionState): boolean {
+  if (session.mode === "this_or_that") return false;
+  if (session.phase !== "ACTIVE_TURN" && session.phase !== "HANDOFF") return false;
+  const activeMode = getActiveRoundMode(session);
+  return session.reserveQuestions.some((q) => q.mode === activeMode);
+}
+
+/**
+ * Replaces the current question with a fresh reserve question matching the active round mode.
+ * Zero points added or deducted; resets partial round submissions so everyone answers the SAME prompt.
+ */
+export function skipCurrentQuestion(
+  session: GameSessionState,
+  turnToken: number
+): GameSessionState {
+  if (session.turnToken !== turnToken || !canSkipQuestion(session)) {
+    return session;
+  }
+  const activeMode = getActiveRoundMode(session);
+  const reserveIdx = session.reserveQuestions.findIndex((q) => q.mode === activeMode);
+  if (reserveIdx === -1) return session;
+
+  const replacement = session.reserveQuestions[reserveIdx];
+  const nextReserve = [
+    ...session.reserveQuestions.slice(0, reserveIdx),
+    ...session.reserveQuestions.slice(reserveIdx + 1),
+  ];
+  const nextQuestions = session.questions.map((q, idx) =>
+    idx === session.roundIndex ? replacement : q
+  );
+
+  // If still on Player 1's active turn, swap seamlessly in-place with zero extra handoff click
+  const keepActive = session.turnIndex === 0 && session.phase === "ACTIVE_TURN";
+
+  return {
+    ...session,
+    questions: nextQuestions,
+    reserveQuestions: nextReserve,
+    submissions: {},
+    turnIndex: 0,
+    phase: keepActive ? "ACTIVE_TURN" : "HANDOFF",
+    turnToken: session.turnToken + 1,
+  };
 }
 
 export function unlockCurtain(
@@ -235,20 +305,19 @@ export function submitTurn(
     return session;
   }
   const actor = getCurrentActor(session);
-  if (!actor) return session;
-  if (session.submissions[actor.playerId]) {
-    return session;
-  }
+  if (!actor || session.submissions[actor.playerId]) return session;
 
-  if (session.mode === "hot_seat") {
+  const cardMode = getActiveRoundMode(session);
+
+  if (cardMode === "hot_seat") {
     if (submission.kind !== "hot_seat") return session;
     const q = getCurrentQuestion(session);
     const maxOpt = q?.options?.length ?? 4;
     if (submission.optionIndex < 0 || submission.optionIndex >= maxOpt) return session;
-  } else if (session.mode === "most_likely_to") {
+  } else if (cardMode === "most_likely_to") {
     if (submission.kind !== "most_likely_to") return session;
     if (!session.players.some((p) => p.id === submission.targetPlayerId)) return session;
-  } else if (session.mode === "mind_reader") {
+  } else if (cardMode === "mind_reader") {
     if (submission.kind !== "mind_reader") return session;
     const q = getCurrentQuestion(session);
     const maxOpt = q?.options?.length ?? 4;
@@ -261,7 +330,7 @@ export function submitTurn(
     ) {
       return session;
     }
-  } else if (session.mode === "this_or_that") {
+  } else if (cardMode === "this_or_that") {
     if (submission.kind !== "this_or_that") return session;
     if (submission.picks.length !== session.questions.length) return session;
     const validIds = new Set(session.questions.map((q) => q.id));
@@ -291,16 +360,72 @@ export function submitTurn(
   };
 }
 
+/**
+ * Perspective-safe prompt formatter for EVERY turn role & Reveal screen.
+ * Guarantees the exact same subject & scenario across host, guesser, and reveal.
+ */
+export function formatQuestionPrompt(
+  question: GameQuestion,
+  role: TurnActor["role"],
+  names: { playerName?: string; partnerName?: string; targetName?: string } = {}
+): string {
+  const playerName = names.playerName ?? "them";
+  const partnerName = names.partnerName ?? "your partner";
+  const targetName = names.targetName ?? playerName;
+
+  if (question.mode === "hot_seat") {
+    if (role === "hot_seat") {
+      return (question.selfPrompt ?? question.prompt ?? "")
+        .replaceAll("{partner}", partnerName)
+        .replaceAll("{player}", "you");
+    }
+    return (question.guessPrompt ?? question.prompt ?? "")
+      .replaceAll("{player}", playerName)
+      .replaceAll("{partner}", "you");
+  }
+
+  if (question.mode === "mind_reader") {
+    return (question.selfPrompt ?? question.prompt ?? "")
+      .replaceAll("{target}", targetName);
+  }
+
+  return question.prompt ?? "";
+}
+
+export function formatMindReaderTargetPrompt(
+  question: GameQuestion,
+  targetName: string
+): string {
+  return (question.targetPrompt ?? question.prompt ?? "").replaceAll("{target}", targetName);
+}
+
+export function getRevealPrompt(
+  question: GameQuestion,
+  names: { playerName?: string; partnerName?: string } = {}
+): string {
+  const base = question.revealPrompt ?? question.prompt ?? "";
+  return base
+    .replaceAll("{player}", names.playerName ?? "They")
+    .replaceAll("{partner}", names.partnerName ?? "their partner");
+}
+
 function evaluateHotSeatRound(session: GameSessionState): {
   result: HotSeatRoundResult;
   scores: Record<string, number>;
   stats: Record<string, PlayerStats>;
+  usedCommentaries: string[];
 } {
   const question = getCurrentQuestion(session)!;
   const hotSeatActor = session.turnQueue[0];
   const hotSeatPlayer = session.players.find((p) => p.id === hotSeatActor.playerId)!;
+  const partnerPlayer =
+    session.players.length === 2
+      ? session.players.find((p) => p.id !== hotSeatPlayer.id)
+      : undefined;
   const hostSubmission = session.submissions[hotSeatPlayer.id] as HotSeatSubmission;
   const secretOptionIndex = hostSubmission.optionIndex;
+  const isBonusRound = isFinaleBonusRound(session);
+  const mult = isBonusRound ? 2 : 1;
 
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
@@ -324,10 +449,10 @@ function evaluateHotSeatRound(session: GameSessionState): {
       correctCount += 1;
       pStats.correctPredictions += 1;
       if (pStats.hotStreak >= 1) {
-        streakBonus = HOT_SEAT_STREAK_BONUS;
+        streakBonus = HOT_SEAT_STREAK_BONUS * mult;
       }
       pStats.hotStreak += 1;
-      pointsEarned = HOT_SEAT_GUESS_POINTS + streakBonus;
+      pointsEarned = HOT_SEAT_GUESS_POINTS * mult + streakBonus;
       scores[actor.playerId] = (scores[actor.playerId] ?? 0) + pointsEarned;
     } else {
       pStats.hotStreak = 0;
@@ -349,48 +474,55 @@ function evaluateHotSeatRound(session: GameSessionState): {
 
   let hotSeatPointsEarned = 0;
   if (isTwoPlayer) {
-    hotSeatPointsEarned = correctCount === 1 ? HOT_SEAT_HOST_OPEN_BOOK_2P : 0;
+    hotSeatPointsEarned = correctCount === 1 ? HOT_SEAT_HOST_OPEN_BOOK_2P * mult : 0;
   } else if (isMysteryWildcard) {
-    hotSeatPointsEarned = HOT_SEAT_HOST_MYSTERY_WILDCARD;
+    hotSeatPointsEarned = HOT_SEAT_HOST_MYSTERY_WILDCARD * mult;
   } else {
-    hotSeatPointsEarned = correctCount * HOT_SEAT_HOST_PER_HIT_MULTI;
+    hotSeatPointsEarned = correctCount * HOT_SEAT_HOST_PER_HIT_MULTI * mult;
   }
 
   scores[hotSeatPlayer.id] = (scores[hotSeatPlayer.id] ?? 0) + hotSeatPointsEarned;
   stats[hotSeatPlayer.id].timesInHotSeatOrTarget += 1;
   stats[hotSeatPlayer.id].timesPredictedCorrectly += correctCount;
 
-  let commentary: string;
-  if (isTwoPlayer) {
-    commentary =
-      correctCount === 1
-        ? `Telepathy alert! You read ${hotSeatPlayer.name} like a paperback.`
-        : `Plot twist! ${hotSeatPlayer.name} just kept you guessing.`;
-  } else if (isAllCorrect) {
-    commentary = `Clean sweep! Literally everyone knows ${hotSeatPlayer.name} inside out.`;
-  } else if (isMysteryWildcard) {
-    commentary = `Complete enigma! Zero right guesses — ${hotSeatPlayer.name} steals a +${HOT_SEAT_HOST_MYSTERY_WILDCARD} Mystery Bonus!`;
-  } else if (correctCount > totalGuessers / 2) {
-    commentary = `${correctCount} of ${totalGuessers} nailed it — ${hotSeatPlayer.name} is surprisingly predictable.`;
-  } else {
-    commentary = `Only ${correctCount} of ${totalGuessers} got ${hotSeatPlayer.name} right. The lore runs deep!`;
-  }
+  const bucket = isAllCorrect
+    ? "hot_seat_all_right"
+    : correctCount === 0
+    ? "hot_seat_none_right"
+    : correctCount > totalGuessers / 2
+    ? "hot_seat_most_right"
+    : "hot_seat_split";
+
+  const { text: commentary, updatedUsed } = pickCommentary(
+    bucket,
+    session.audience,
+    session.usedCommentaries,
+    { player: hotSeatPlayer.name }
+  );
+
+  const displayPrompt = getRevealPrompt(question, {
+    playerName: hotSeatPlayer.name,
+    partnerName: partnerPlayer?.name,
+  });
 
   return {
     result: {
       kind: "hot_seat",
       roundIndex: session.roundIndex,
       question,
+      displayPrompt,
       hotSeatPlayerId: hotSeatPlayer.id,
       secretOptionIndex,
       guesses,
       hotSeatPointsEarned,
+      isBonusRound,
       commentary,
       isMysteryWildcard,
       isAllCorrect,
     },
     scores,
     stats,
+    usedCommentaries: updatedUsed,
   };
 }
 
@@ -398,8 +530,11 @@ function evaluateMostLikelyRound(session: GameSessionState): {
   result: MostLikelyRoundResult;
   scores: Record<string, number>;
   stats: Record<string, PlayerStats>;
+  usedCommentaries: string[];
 } {
   const question = getCurrentQuestion(session)!;
+  const isBonusRound = isFinaleBonusRound(session);
+  const mult = isBonusRound ? 2 : 1;
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
   const votersByTarget: Record<string, string[]> = {};
@@ -444,8 +579,9 @@ function evaluateMostLikelyRound(session: GameSessionState): {
   if (!isTotalChaos) {
     for (const wId of winnerIds) {
       for (const voterId of votersByTarget[wId]) {
-        scores[voterId] = (scores[voterId] ?? 0) + MOST_LIKELY_CONSENSUS_POINTS;
-        scoreDeltas[voterId] = MOST_LIKELY_CONSENSUS_POINTS;
+        const pts = MOST_LIKELY_CONSENSUS_POINTS * mult;
+        scores[voterId] = (scores[voterId] ?? 0) + pts;
+        scoreDeltas[voterId] = pts;
         stats[voterId].consensusHits += 1;
       }
     }
@@ -454,29 +590,29 @@ function evaluateMostLikelyRound(session: GameSessionState): {
   const nameOf = (id: string) =>
     session.players.find((p) => p.id === id)?.name ?? "Someone";
 
-  let commentary: string;
-  if (isTwoPlayer) {
-    if (isUnanimous) {
-      commentary = `Unanimous verdict! You both immediately pinned ${nameOf(winnerIds[0])}.`;
-    } else {
-      const [p1, p2] = session.players;
-      const v1 = (session.submissions[p1.id] as MostLikelySubmission).targetPlayerId;
-      const v2 = (session.submissions[p2.id] as MostLikelySubmission).targetPlayerId;
-      if (v1 === p1.id && v2 === p2.id) {
-        commentary = "Double confession! You both turned yourselves in. Iconic.";
-      } else {
-        commentary = "Spider-Man pointing meme! You blamed each other instantly.";
-      }
-    }
+  let bucket: Parameters<typeof pickCommentary>[0] = "most_likely_majority";
+  if (isTwoPlayer && isTotalChaos) {
+    const [p1, p2] = session.players;
+    const v1 = (session.submissions[p1.id] as MostLikelySubmission).targetPlayerId;
+    const v2 = (session.submissions[p2.id] as MostLikelySubmission).targetPlayerId;
+    bucket = v1 === p1.id && v2 === p2.id ? "most_likely_self_double" : "most_likely_chaos_split";
   } else if (isUnanimous) {
-    commentary = `GUILTY AS CHARGED! Every single vote hit ${nameOf(winnerIds[0])}!`;
+    bucket = "most_likely_unanimous";
   } else if (isTotalChaos) {
-    commentary = "Total courtroom anarchy! Not even two people agreed on the suspect.";
+    bucket = "most_likely_chaos_split";
   } else if (isTie) {
-    commentary = `Deadlock! ${winnerIds.map(nameOf).join(" & ")} split the verdict with ${maxVotes} votes each.`;
-  } else {
-    commentary = `The people have spoken: ${nameOf(winnerIds[0])} wins the crown with ${maxVotes} votes!`;
+    bucket = "most_likely_tie";
   }
+
+  const { text: commentary, updatedUsed } = pickCommentary(
+    bucket,
+    session.audience,
+    session.usedCommentaries,
+    {
+      winner: winnerIds[0] ? nameOf(winnerIds[0]) : undefined,
+      winners: winnerIds.map(nameOf).join(" & "),
+    }
+  );
 
   const tally: MostLikelyRoundResult["tally"] = session.players
     .map((p) => ({
@@ -492,17 +628,20 @@ function evaluateMostLikelyRound(session: GameSessionState): {
       kind: "most_likely_to",
       roundIndex: session.roundIndex,
       question,
+      displayPrompt: getRevealPrompt(question),
       tally,
       winnerIds,
       maxVotes,
       isTie,
       isTotalChaos,
       isUnanimous,
+      isBonusRound,
       scoreDeltas,
       commentary,
     },
     scores,
     stats,
+    usedCommentaries: updatedUsed,
   };
 }
 
@@ -510,8 +649,11 @@ function evaluateMindReaderRound(session: GameSessionState): {
   result: MindReaderRoundResult;
   scores: Record<string, number>;
   stats: Record<string, PlayerStats>;
+  usedCommentaries: string[];
 } {
   const question = getCurrentQuestion(session)!;
+  const isBonusRound = isFinaleBonusRound(session);
+  const mult = isBonusRound ? 2 : 1;
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
   const targetBonuses: Record<string, number> = {};
@@ -522,9 +664,8 @@ function evaluateMindReaderRound(session: GameSessionState): {
   }
 
   const isTwoPlayer = session.players.length === 2;
-  const targetBonusPerHit = isTwoPlayer
-    ? MIND_READER_TARGET_BONUS_2P
-    : MIND_READER_TARGET_BONUS_MULTI;
+  const targetBonusPerHit =
+    (isTwoPlayer ? MIND_READER_TARGET_BONUS_2P : MIND_READER_TARGET_BONUS_MULTI) * mult;
 
   const entries: MindReaderRoundResult["entries"] = [];
   let totalHits = 0;
@@ -544,7 +685,9 @@ function evaluateMindReaderRound(session: GameSessionState): {
       totalHits += 1;
       stats[actor.playerId].correctPredictions += 1;
       stats[sub.targetPlayerId].timesPredictedCorrectly += 1;
-      pointsEarned = MIND_READER_HIT_POINTS + (twinTelepathy ? MIND_READER_TWIN_TELEPATHY_BONUS : 0);
+      pointsEarned =
+        (MIND_READER_HIT_POINTS + (twinTelepathy ? MIND_READER_TWIN_TELEPATHY_BONUS : 0)) *
+        mult;
       if (twinTelepathy) {
         stats[actor.playerId].twinTelepathies += 1;
       }
@@ -567,29 +710,35 @@ function evaluateMindReaderRound(session: GameSessionState): {
   }
 
   const twinCount = entries.filter((e) => e.twinTelepathy).length;
-  let commentary: string;
-  if (totalHits === entries.length) {
-    commentary =
-      twinCount > 0
-        ? "FULL TELEPATHY! Everyone nailed their target with Twin Sync energy!"
-        : "Scary accuracy! 100% of the room read each other's minds.";
-  } else if (totalHits === 0) {
-    commentary = "Zero mind reads landed! Apparently you're all full of plot twists.";
-  } else {
-    commentary = `${totalHits} of ${entries.length} secret reads hit the mark!`;
-  }
+  const bucket =
+    twinCount > 0
+      ? "mind_reader_twin"
+      : totalHits === entries.length
+      ? "mind_reader_perfect"
+      : totalHits === 0
+      ? "mind_reader_none"
+      : "mind_reader_partial";
+
+  const { text: commentary, updatedUsed } = pickCommentary(
+    bucket,
+    session.audience,
+    session.usedCommentaries
+  );
 
   return {
     result: {
       kind: "mind_reader",
       roundIndex: session.roundIndex,
       question,
+      displayPrompt: getRevealPrompt(question),
       entries,
       targetBonuses,
+      isBonusRound,
       commentary,
     },
     scores,
     stats,
+    usedCommentaries: updatedUsed,
   };
 }
 
@@ -597,6 +746,7 @@ function evaluateBlitzRound(session: GameSessionState): {
   result: BlitzRoundResult;
   scores: Record<string, number>;
   stats: Record<string, PlayerStats>;
+  usedCommentaries: string[];
 } {
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
@@ -609,7 +759,10 @@ function evaluateBlitzRound(session: GameSessionState): {
     const speedSum = sub.picks.reduce((acc, pk) => acc + Math.max(0, pk.speedBonus), 0);
     const avgMs =
       sub.picks.length > 0
-        ? Math.round(sub.picks.reduce((acc, pk) => acc + Math.max(0, pk.elapsedMs), 0) / sub.picks.length)
+        ? Math.round(
+            sub.picks.reduce((acc, pk) => acc + Math.max(0, pk.elapsedMs), 0) /
+              sub.picks.length
+          )
         : 0;
     speedBonuses[p.id] = speedSum;
     matchBonuses[p.id] = 0;
@@ -618,7 +771,7 @@ function evaluateBlitzRound(session: GameSessionState): {
   }
 
   const prompts: BlitzPromptBreakdown[] = [];
-  let totalUnanimousOrMatched = 0;
+  let totalUnanimous = 0;
 
   for (const q of session.questions) {
     const optionAVoters: string[] = [];
@@ -650,26 +803,27 @@ function evaluateBlitzRound(session: GameSessionState): {
         stats[id].consensusHits += 1;
       }
       if (aLen === session.players.length || bLen === session.players.length) {
-        totalUnanimousOrMatched += 1;
+        totalUnanimous += 1;
       }
     }
 
-    const isDivisive = aLen > 0 && bLen > 0 && Math.abs(aLen - bLen) <= 1;
     prompts.push({
       question: q,
       optionAVoters,
       optionBVoters,
       winningSide,
-      isDivisive,
+      isDivisive: aLen > 0 && bLen > 0 && Math.abs(aLen - bLen) <= 1,
     });
   }
 
-  const commentary =
-    totalUnanimousOrMatched === session.questions.length
-      ? "Flawless victory! You agreed on literally EVERY single dilemma."
-      : totalUnanimousOrMatched === 0
-      ? "Zero unanimous sweeps — every choice sparked a debate!"
-      : `${totalUnanimousOrMatched} of ${session.questions.length} dilemmas hit unanimous agreement!`;
+  const ratio = session.questions.length > 0 ? totalUnanimous / session.questions.length : 0;
+  const bucket =
+    ratio >= 0.7 ? "blitz_high_sync" : ratio >= 0.3 ? "blitz_mixed" : "blitz_opposite";
+  const { text: commentary, updatedUsed } = pickCommentary(
+    bucket,
+    session.audience,
+    session.usedCommentaries
+  );
 
   return {
     result: {
@@ -677,10 +831,12 @@ function evaluateBlitzRound(session: GameSessionState): {
       prompts,
       speedBonuses,
       matchBonuses,
+      isBonusRound: false,
       commentary,
     },
     scores,
     stats,
+    usedCommentaries: updatedUsed,
   };
 }
 
@@ -692,14 +848,15 @@ export function revealRound(
     return session;
   }
 
+  const cardMode = getActiveRoundMode(session);
   const outcome =
-    session.mode === "hot_seat"
+    cardMode === "hot_seat"
       ? evaluateHotSeatRound(session)
-      : session.mode === "most_likely_to"
+      : cardMode === "most_likely_to"
       ? evaluateMostLikelyRound(session)
-      : session.mode === "mind_reader"
+      : cardMode === "mind_reader"
       ? evaluateMindReaderRound(session)
-      : session.mode === "this_or_that"
+      : cardMode === "this_or_that"
       ? evaluateBlitzRound(session)
       : null;
 
@@ -713,6 +870,7 @@ export function revealRound(
     stats: outcome.stats,
     lastResult: outcome.result,
     roundHistory: [...session.roundHistory, outcome.result],
+    usedCommentaries: outcome.usedCommentaries,
   };
 }
 
@@ -733,28 +891,19 @@ export function advanceRound(
     };
   }
 
+  const nextCardMode: PlayableCardMode =
+    session.mode === "party_mix"
+      ? session.questions[nextRoundIndex].mode
+      : session.mode;
+
   return {
     ...session,
     roundIndex: nextRoundIndex,
     phase: "HANDOFF",
-    turnQueue: buildTurnQueue(session.mode, session.players, nextRoundIndex),
+    turnQueue: buildTurnQueue(nextCardMode, session.players, nextRoundIndex),
     turnIndex: 0,
     submissions: {},
     lastResult: null,
     turnToken: session.turnToken + 1,
   };
-}
-
-export function formatQuestionPrompt(
-  question: GameQuestion,
-  role: TurnActor["role"],
-  hotSeatName?: string
-): string {
-  if (role === "hot_seat" && question.selfPrompt) {
-    return question.selfPrompt;
-  }
-  if (hotSeatName) {
-    return question.prompt.replaceAll("{player}", hotSeatName);
-  }
-  return question.prompt;
 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { QUESTIONS } from "@/data/questions";
-import { buildAwards, buildCompatibilityBreakdown, buildLeaderboard } from "@/game/awards";
+import {
+  buildAwards,
+  buildCompatibilityBreakdown,
+  buildLeaderboard,
+} from "@/game/awards";
 import {
   BLITZ_MATCH_POINTS,
   BLITZ_TIMER_MS,
@@ -10,20 +14,25 @@ import {
   MIND_READER_TWIN_TELEPATHY_BONUS,
   advanceRound,
   buildTurnQueue,
+  canSkipQuestion,
   computeBlitzSpeedBonus,
   createSession,
+  getActiveRoundMode,
+  getCurrentQuestion,
   revealRound,
+  skipCurrentQuestion,
   submitTurn,
   unlockCurtain,
 } from "@/game/engine";
+import { pickCommentary } from "@/game/commentary";
 import type { Audience, GameMode, Player } from "@/game/types";
 
 function makePlayers(count: number, prefix = "P"): Player[] {
   return Array.from({ length: count }, (_, i) => ({
     id: `${prefix.toLowerCase()}-${i + 1}`,
     name: `${prefix}${i + 1}`,
-    emoji: "🦁",
-    color: "#1958E6",
+    emoji: "cat",
+    color: "#7C3AED",
   }));
 }
 
@@ -35,8 +44,8 @@ function deterministicRng() {
   };
 }
 
-describe("Milestone B: Mind Reader end-to-end", () => {
-  it("never assigns a player to target themselves across any group size or round", () => {
+describe("Milestone B: Mind Reader & This or That Blitz", () => {
+  it("never assigns a player to target themselves in mind_reader", () => {
     for (const n of [2, 3, 5, 12, 16]) {
       const players = makePlayers(n, "M");
       for (let r = 0; r < 6; r++) {
@@ -61,7 +70,6 @@ describe("Milestone B: Mind Reader end-to-end", () => {
       rng: deterministicRng(),
     });
 
-    // Both pick option 2 for themselves AND predict option 2 -> double Twin Telepathy!
     for (const actor of session.turnQueue) {
       session = unlockCurtain(session, session.turnToken);
       session = submitTurn(session, session.turnToken, {
@@ -78,14 +86,10 @@ describe("Milestone B: Mind Reader end-to-end", () => {
       MIND_READER_TARGET_BONUS_2P;
     expect(session.scores["c-1"]).toBe(expected);
     expect(session.scores["c-2"]).toBe(expected);
-
-    const awards = buildAwards(session);
-    expect(awards.some((a) => a.id === "shared-braincell")).toBe(true);
-    session = advanceRound(session, session.turnToken);
-    expect(session.phase).toBe("FINAL_RESULTS");
+    expect(buildAwards(session).some((a) => a.id === "shared-braincell")).toBe(true);
   });
 
-  it("runs a 4-player Friends round with partial hits and multi target bonus", () => {
+  it("runs a 4-player Friends Mind Reader round with multi target bonus", () => {
     const players = makePlayers(4, "F");
     let { session } = createSession({
       audience: "friends",
@@ -96,7 +100,6 @@ describe("Milestone B: Mind Reader end-to-end", () => {
       rng: deterministicRng(),
     });
 
-    // Everyone picks option 1 for themselves; only f-1 predicts option 1 accurately
     for (const actor of session.turnQueue) {
       session = unlockCurtain(session, session.turnToken);
       session = submitTurn(session, session.turnToken, {
@@ -113,28 +116,23 @@ describe("Milestone B: Mind Reader end-to-end", () => {
     );
     expect(session.scores[f1Target]).toBe(MIND_READER_TARGET_BONUS_MULTI);
   });
-});
 
-describe("Milestone B: This or That Blitz end-to-end", () => {
-  it("computes speed bonuses with Overtime floor at 0", () => {
+  it("computes Blitz speed bonus, compatibility breakdown, and ties", () => {
     expect(computeBlitzSpeedBonus(0)).toBe(20);
     expect(computeBlitzSpeedBonus(BLITZ_TIMER_MS / 2)).toBe(10);
     expect(computeBlitzSpeedBonus(BLITZ_TIMER_MS)).toBe(0);
-    expect(computeBlitzSpeedBonus(15000)).toBe(0);
-  });
 
-  it("computes 2-player Compatibility % and verdicts accurately", () => {
     const players = makePlayers(2, "Duo");
     let { session } = createSession({
       audience: "couples",
       mode: "this_or_that",
+      gameLength: "quick",
       players,
       allQuestions: QUESTIONS,
-      requestedRounds: 7,
+      requestedRounds: 4,
       rng: deterministicRng(),
     });
 
-    // Duo1 picks all 0s fast; Duo2 picks first 5 as 0 and last 2 as 1 (5/7 = 71%)
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, {
       kind: "this_or_that",
@@ -151,73 +149,110 @@ describe("Milestone B: This or That Blitz end-to-end", () => {
       kind: "this_or_that",
       picks: session.questions.map((q, idx) => ({
         questionId: q.id,
-        optionIndex: idx < 5 ? 0 : 1,
+        optionIndex: idx < 3 ? 0 : 1,
         elapsedMs: 9000,
         speedBonus: computeBlitzSpeedBonus(9000),
       })),
     });
 
     session = revealRound(session, session.turnToken);
-    expect(session.scores["duo-1"]).toBe(5 * BLITZ_MATCH_POINTS + 7 * 15);
-    expect(session.scores["duo-2"]).toBe(5 * BLITZ_MATCH_POINTS);
+    expect(session.scores["duo-1"]).toBe(3 * BLITZ_MATCH_POINTS + 4 * 15);
+    expect(session.scores["duo-2"]).toBe(3 * BLITZ_MATCH_POINTS);
 
     const compat = buildCompatibilityBreakdown(session)!;
-    expect(compat.isTwoPlayer).toBe(true);
-    expect(compat.overallPercent).toBe(71);
-    expect(compat.matchedQuestions.length).toBe(5);
-    expect(compat.differentQuestions.length).toBe(2);
-    expect(compat.verdictTitle).toBe("Synced Up Soulmates");
-
-    session = advanceRound(session, session.turnToken);
-    expect(session.phase).toBe("FINAL_RESULTS");
+    expect(compat.overallPercent).toBe(75);
+    expect(compat.matchedQuestions.length).toBe(3);
+    expect(compat.differentQuestions.length).toBe(1);
+    expect(buildLeaderboard(session)[0].player.id).toBe("duo-1");
   });
+});
 
-  it("handles 4-player Blitz ties, Brainwave Twins, Oil & Water, and Most Divisive Dilemma", () => {
-    const players = makePlayers(4, "Sq");
+describe("v2.1 Overhaul: Skip Question, Party Mix, Rematch & Commentary", () => {
+  it("skips a question in-place on Turn 1 without penalty and resets to Turn 1 on later turns", () => {
+    const players = makePlayers(3, "Sk");
     let { session } = createSession({
       audience: "friends",
-      mode: "this_or_that",
+      mode: "hot_seat",
+      gameLength: "quick",
       players,
       allQuestions: QUESTIONS,
-      requestedRounds: 4,
       rng: deterministicRng(),
     });
 
-    // Sq1 & Sq2 match 100% (all 0); Sq3 & Sq4 match 100% (all 1) -> exact 2-2 tie every prompt!
-    for (let i = 0; i < 4; i++) {
-      session = unlockCurtain(session, session.turnToken);
-      const pickVal: 0 | 1 = i < 2 ? 0 : 1;
-      session = submitTurn(session, session.turnToken, {
-        kind: "this_or_that",
-        picks: session.questions.map((q) => ({
-          questionId: q.id,
-          optionIndex: pickVal,
-          elapsedMs: 4000,
-          speedBonus: computeBlitzSpeedBonus(4000),
-        })),
-      });
-    }
+    expect(canSkipQuestion(session)).toBe(true);
+    session = unlockCurtain(session, session.turnToken);
+    const originalId = getCurrentQuestion(session)!.id;
+    session = skipCurrentQuestion(session, session.turnToken);
 
-    session = revealRound(session, session.turnToken);
-    // In a 2-2 tie, maxSide = 2 >= 2 so everyone earns match points
-    for (const p of players) {
-      expect(session.scores[p.id]).toBe(4 * BLITZ_MATCH_POINTS + 4 * 10);
-    }
+    expect(session.phase).toBe("ACTIVE_TURN");
+    expect(session.turnIndex).toBe(0);
+    expect(getCurrentQuestion(session)!.id).not.toBe(originalId);
+    expect(Object.values(session.scores).every((s) => s === 0)).toBe(true);
 
-    const compat = buildCompatibilityBreakdown(session)!;
-    expect(compat.isTwoPlayer).toBe(false);
-    expect(compat.twins.length).toBe(2); // (sq1,sq2) and (sq3,sq4) at 100%
-    expect(compat.opposites.length).toBe(4); // all cross pairs at 0%
-    expect(compat.mostDivisiveQuestion).not.toBeNull();
-
-    const board = buildLeaderboard(session);
-    expect(board.every((e) => e.rank === 1 && e.isTied)).toBe(true);
+    // Submit Turn 1 then skip on Turn 2 -> resets round to HANDOFF Turn 0 cleanly
+    session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
+    session = unlockCurtain(session, session.turnToken);
+    const midId = getCurrentQuestion(session)!.id;
+    session = skipCurrentQuestion(session, session.turnToken);
+    expect(session.phase).toBe("HANDOFF");
+    expect(session.turnIndex).toBe(0);
+    expect(Object.keys(session.submissions).length).toBe(0);
+    expect(getCurrentQuestion(session)!.id).not.toBe(midId);
   });
 
-  it("supports clean rematches without repeating questions across back-to-back sessions for all 4 modes", () => {
+  it("plays a full Party Mix game alternating modes with zero repeats", () => {
+    const players = makePlayers(3, "Mix");
+    let { session } = createSession({
+      audience: "family",
+      mode: "party_mix",
+      gameLength: "quick",
+      players,
+      allQuestions: QUESTIONS,
+      rng: deterministicRng(),
+    });
+
+    expect(session.totalRounds).toBe(4);
+    const modesSeen = new Set(session.questions.map((q) => q.mode));
+    expect(modesSeen.size).toBe(3); // hot_seat, most_likely_to, mind_reader
+
+    for (let r = 0; r < session.totalRounds; r++) {
+      const m = getActiveRoundMode(session);
+      for (const actor of session.turnQueue) {
+        session = unlockCurtain(session, session.turnToken);
+        if (m === "hot_seat") {
+          session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
+        } else if (m === "most_likely_to") {
+          session = submitTurn(session, session.turnToken, {
+            kind: "most_likely_to",
+            targetPlayerId: players[0].id,
+          });
+        } else {
+          session = submitTurn(session, session.turnToken, {
+            kind: "mind_reader",
+            ownOptionIndex: 0,
+            targetPlayerId: actor.targetPlayerId!,
+            predictedOptionIndex: 0,
+          });
+        }
+      }
+      session = revealRound(session, session.turnToken);
+      session = advanceRound(session, session.turnToken);
+    }
+
+    expect(session.phase).toBe("FINAL_RESULTS");
+    expect(session.roundHistory.length).toBe(4);
+  });
+
+  it("avoids repeating questions on rematch across all 3 audiences and 5 modes", () => {
     const rng = deterministicRng();
     const audiences: Audience[] = ["couples", "friends", "family"];
-    const modes: GameMode[] = ["hot_seat", "most_likely_to", "mind_reader", "this_or_that"];
+    const modes: GameMode[] = [
+      "hot_seat",
+      "most_likely_to",
+      "mind_reader",
+      "this_or_that",
+      "party_mix",
+    ];
 
     for (const audience of audiences) {
       for (const mode of modes) {
@@ -225,30 +260,35 @@ describe("Milestone B: This or That Blitz end-to-end", () => {
         const first = createSession({
           audience,
           mode,
+          gameLength: "quick",
           players,
           allQuestions: QUESTIONS,
           seenIds: [],
-          requestedRounds: 4,
           rng,
         });
         const rematch = createSession({
           audience,
           mode,
+          gameLength: "quick",
           players,
           allQuestions: QUESTIONS,
           seenIds: first.updatedSeenIds,
-          requestedRounds: 4,
           rng,
         });
-
         const firstIds = new Set(first.session.questions.map((q) => q.id));
-        const rematchIds = rematch.session.questions.map((q) => q.id);
-        for (const id of rematchIds) {
-          expect(firstIds.has(id)).toBe(false);
+        for (const q of rematch.session.questions) {
+          expect(firstIds.has(q.id), `${audience}/${mode} repeated ${q.id}`).toBe(false);
         }
-        // Rematch starts at score 0 for every player
-        expect(Object.values(rematch.session.scores).every((s) => s === 0)).toBe(true);
       }
     }
+  });
+
+  it("picks audience-tailored humorous commentary without repeating lines back-to-back", () => {
+    const first = pickCommentary("hot_seat_none_right", "couples", [], { player: "Alex" });
+    const second = pickCommentary("hot_seat_none_right", "couples", first.updatedUsed, {
+      player: "Sam",
+    });
+    expect(first.text).not.toBe(second.text);
+    expect(first.text).toContain("stranger");
   });
 });

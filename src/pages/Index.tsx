@@ -1,19 +1,22 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { QUESTIONS } from "@/data/questions";
 import { buildLeaderboard } from "@/game/awards";
 import {
   advanceRound,
+  canSkipQuestion,
   createSession,
+  getActiveRoundMode,
   getCurrentActor,
   getCurrentQuestion,
+  isFinaleBonusRound,
   revealRound,
+  skipCurrentQuestion,
   submitTurn,
   unlockCurtain,
 } from "@/game/engine";
 import {
   loadActiveSession,
-  loadHistoryStats,
   loadPrefs,
   loadRoster,
   loadSeenQuestionIds,
@@ -22,15 +25,16 @@ import {
   savePrefs,
   saveRoster,
   saveSeenQuestionIds,
-  type HistoryStats,
 } from "@/game/storage";
 import type {
   Audience,
+  GameLength,
   GameMode,
   GameSessionState,
   Player,
   TurnSubmission,
 } from "@/game/types";
+import { onMatchCompletedHook } from "@/platform/monetization";
 import { isSoundMuted, setSoundMuted, sound, unlockSound } from "@/lib/sound";
 import { HomeSetup } from "@/components/game/HomeSetup";
 import { PrivacyCurtain } from "@/components/game/PrivacyCurtain";
@@ -52,6 +56,9 @@ export default function Index() {
   const initialPrefs = loadPrefs();
   const [audience, setAudience] = useState<Audience>(initialPrefs.lastAudience);
   const [mode, setMode] = useState<GameMode>(initialPrefs.lastMode);
+  const [gameLength, setGameLength] = useState<GameLength>(
+    initialPrefs.lastLength
+  );
   const [players, setPlayers] = useState<Player[]>(() =>
     loadRoster(initialPrefs.lastAudience)
   );
@@ -59,12 +66,9 @@ export default function Index() {
   const [resumableSession, setResumableSession] =
     useState<GameSessionState | null>(() => loadActiveSession());
   const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
-  const [historyStats, setHistoryStats] = useState<HistoryStats>(() =>
-    loadHistoryStats()
-  );
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
 
-  // Sync active session into localStorage so refreshes can recover cleanly without leaking answers
+  // Save active game safely (FINAL_RESULTS clears resumable match)
   useEffect(() => {
     if (!session) return;
     if (session.phase === "FINAL_RESULTS") {
@@ -87,13 +91,18 @@ export default function Index() {
 
   const handleSelectAudience = (nextAudience: Audience) => {
     setAudience(nextAudience);
-    savePrefs({ lastAudience: nextAudience, lastMode: mode });
+    savePrefs({ lastAudience: nextAudience, lastMode: mode, lastLength: gameLength });
     setPlayers(loadRoster(nextAudience));
   };
 
   const handleSelectMode = (nextMode: GameMode) => {
     setMode(nextMode);
-    savePrefs({ lastAudience: audience, lastMode: nextMode });
+    savePrefs({ lastAudience: audience, lastMode: nextMode, lastLength: gameLength });
+  };
+
+  const handleSelectLength = (nextLength: GameLength) => {
+    setGameLength(nextLength);
+    savePrefs({ lastAudience: audience, lastMode: mode, lastLength: nextLength });
   };
 
   const handleUpdatePlayers = (nextPlayers: Player[]) => {
@@ -104,6 +113,7 @@ export default function Index() {
   const startNewGame = (
     targetAudience: Audience,
     targetMode: GameMode,
+    targetLength: GameLength,
     targetPlayers: Player[]
   ) => {
     unlockSound();
@@ -112,45 +122,67 @@ export default function Index() {
       const { session: nextSession, updatedSeenIds } = createSession({
         audience: targetAudience,
         mode: targetMode,
+        gameLength: targetLength,
         players: targetPlayers,
         allQuestions: QUESTIONS,
         seenIds,
       });
       saveSeenQuestionIds(targetAudience, targetMode, updatedSeenIds);
-      savePrefs({ lastAudience: targetAudience, lastMode: targetMode });
+      savePrefs({
+        lastAudience: targetAudience,
+        lastMode: targetMode,
+        lastLength: targetLength,
+      });
       saveRoster(targetAudience, nextSession.players);
       setAudience(targetAudience);
       setMode(targetMode);
+      setGameLength(targetLength);
       setPlayers(nextSession.players);
       setResumableSession(null);
       setSession(nextSession);
 
       if (nextSession.exhaustedReshuffle) {
-        toast.info("Fresh shuffle! You played through the deck and reshuffled.");
+        toast.info("Fresh shuffle — deck reset with new order!");
       }
       sound.curtainOpen();
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Could not start game. Check players."
+        err instanceof Error ? err.message : "Could not start game."
       );
     }
   };
 
-  const handleUnlockCurtain = (turnToken: number) => {
+  const handleUnlockCurtain = useCallback((turnToken: number) => {
     unlockSound();
     sound.curtainOpen();
     setSession((prev) => (prev ? unlockCurtain(prev, turnToken) : prev));
-  };
+  }, []);
 
-  const handleSubmitTurn = (turnToken: number, submission: TurnSubmission) => {
-    setSession((prev) => (prev ? submitTurn(prev, turnToken, submission) : prev));
-  };
+  const handleSubmitTurn = useCallback(
+    (turnToken: number, submission: TurnSubmission) => {
+      setSession((prev) =>
+        prev ? submitTurn(prev, turnToken, submission) : prev
+      );
+    },
+    []
+  );
 
-  const handleRevealRound = (turnToken: number) => {
+  const handleSkipQuestion = useCallback((turnToken: number) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const next = skipCurrentQuestion(prev, turnToken);
+      if (next !== prev) {
+        toast.success("Fresh question!", { duration: 1100 });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRevealRound = useCallback((turnToken: number) => {
     setSession((prev) => (prev ? revealRound(prev, turnToken) : prev));
-  };
+  }, []);
 
-  const handleAdvanceRound = (turnToken: number) => {
+  const handleAdvanceRound = useCallback((turnToken: number) => {
     setSession((prev) => {
       if (!prev) return prev;
       const next = advanceRound(prev, turnToken);
@@ -158,11 +190,17 @@ export default function Index() {
         const winners = buildLeaderboard(next)
           .filter((e) => e.rank === 1)
           .map((e) => e.player.name);
-        setHistoryStats(recordCompletedGame(next.mode, winners));
+        const updatedStats = recordCompletedGame(next.mode, winners);
+        onMatchCompletedHook({
+          audience: next.audience,
+          mode: next.mode,
+          playerCount: next.players.length,
+          gamesCompletedTotal: updatedStats.gamesCompleted,
+        });
       }
       return next;
     });
-  };
+  }, []);
 
   const handleExitRequest = () => {
     if (!session || session.phase === "FINAL_RESULTS") {
@@ -187,6 +225,7 @@ export default function Index() {
     sound.curtainOpen();
     setAudience(resumableSession.audience);
     setMode(resumableSession.mode);
+    setGameLength(resumableSession.gameLength);
     setPlayers(resumableSession.players);
     setSession(resumableSession);
   };
@@ -197,28 +236,27 @@ export default function Index() {
     setResumableSession(null);
   };
 
-  // HOME SCREEN
   if (!session) {
     return (
       <HomeSetup
         audience={audience}
         mode={mode}
+        gameLength={gameLength}
         players={players}
         muted={muted}
         resumableSession={resumableSession}
-        gamesCompleted={historyStats.gamesCompleted}
         onToggleMute={handleToggleMute}
         onSelectAudience={handleSelectAudience}
         onSelectMode={handleSelectMode}
+        onSelectLength={handleSelectLength}
         onUpdatePlayers={handleUpdatePlayers}
-        onPlayNow={() => startNewGame(audience, mode, players)}
+        onPlayNow={() => startNewGame(audience, mode, gameLength, players)}
         onResumeSession={handleResumeSession}
         onDiscardSession={handleDiscardSession}
       />
     );
   }
 
-  // FINAL RESULTS SCREEN
   if (session.phase === "FINAL_RESULTS") {
     return (
       <FinalResultsView
@@ -226,18 +264,28 @@ export default function Index() {
         muted={muted}
         onToggleMute={handleToggleMute}
         onRematch={() =>
-          startNewGame(session.audience, session.mode, session.players)
+          startNewGame(
+            session.audience,
+            session.mode,
+            session.gameLength,
+            session.players
+          )
         }
         onSwitchMode={(nextMode) =>
-          startNewGame(session.audience, nextMode, session.players)
+          startNewGame(
+            session.audience,
+            nextMode,
+            session.gameLength,
+            session.players
+          )
         }
-        onGoHome={() => {
-          setSession(null);
-        }}
+        onGoHome={() => setSession(null)}
       />
     );
   }
 
+  const activeCardMode = getActiveRoundMode(session);
+  const bonusRound = isFinaleBonusRound(session);
   const actor = getCurrentActor(session);
   const currentPlayer = actor
     ? session.players.find((p) => p.id === actor.playerId)
@@ -245,6 +293,10 @@ export default function Index() {
   const targetPlayer = actor?.targetPlayerId
     ? session.players.find((p) => p.id === actor.targetPlayerId)
     : undefined;
+  const partnerPlayer =
+    session.players.length === 2 && currentPlayer
+      ? session.players.find((p) => p.id !== currentPlayer.id)
+      : undefined;
   const question = getCurrentQuestion(session);
 
   return (
@@ -252,14 +304,13 @@ export default function Index() {
       {session.phase === "HANDOFF" && actor && currentPlayer && (
         <PrivacyCurtain
           audience={session.audience}
-          mode={session.mode}
+          cardMode={activeCardMode}
           actor={actor}
           player={currentPlayer}
           targetPlayer={targetPlayer}
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
-          turnIndex={session.turnIndex}
-          turnCount={session.turnQueue.length}
+          isBonusRound={bonusRound}
           turnToken={session.turnToken}
           muted={muted}
           onToggleMute={handleToggleMute}
@@ -271,19 +322,23 @@ export default function Index() {
       {session.phase === "ACTIVE_TURN" && actor && currentPlayer && question && (
         <ActiveTurnView
           audience={session.audience}
-          mode={session.mode}
+          cardMode={activeCardMode}
           actor={actor}
           player={currentPlayer}
           players={session.players}
+          partnerPlayer={partnerPlayer}
           targetPlayer={targetPlayer}
           question={question}
           allQuestions={session.questions}
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
+          isBonusRound={bonusRound}
+          canSkip={canSkipQuestion(session)}
           turnToken={session.turnToken}
           muted={muted}
           onToggleMute={handleToggleMute}
           onSubmit={handleSubmitTurn}
+          onSkip={handleSkipQuestion}
           onExit={handleExitRequest}
         />
       )}
@@ -291,11 +346,12 @@ export default function Index() {
       {(session.phase === "ROUND_READY" || session.phase === "ROUND_REVEAL") && (
         <RoundRevealView
           audience={session.audience}
-          mode={session.mode}
+          cardMode={activeCardMode}
           players={session.players}
           phase={session.phase}
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
+          isBonusRound={bonusRound}
           turnToken={session.turnToken}
           result={session.lastResult}
           muted={muted}
@@ -307,24 +363,24 @@ export default function Index() {
       )}
 
       <AlertDialog open={confirmExitOpen} onOpenChange={setConfirmExitOpen}>
-        <AlertDialogContent className="max-w-[330px] rounded-3xl border-2 border-border bg-card">
+        <AlertDialogContent className="max-w-[330px] rounded-3xl border-0 soft-card p-5">
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-display text-xl font-extrabold">
-              Pause &amp; return home?
+            <AlertDialogTitle className="font-display text-xl font-bold aud-ink-dark">
+              Pause this game?
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-sm font-medium text-muted-foreground">
-              Your game progress is saved on this device so you can resume later without exposing secret answers.
+            <AlertDialogDescription className="text-sm font-bold opacity-70">
+              Your round is saved so you can pick right back up with no peeking.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-row gap-2 sm:justify-end">
-            <AlertDialogCancel className="mt-0 flex-1 rounded-xl border-2 font-bold">
+            <AlertDialogCancel className="mt-0 flex-1 rounded-2xl border-2 font-bold">
               Keep Playing
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmExit}
-              className="flex-1 rounded-xl bg-foreground text-background font-bold hover:bg-foreground/90"
+              className="flex-1 rounded-2xl aud-gradient-bg font-bold border-0"
             >
-              Pause &amp; Exit
+              Pause
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

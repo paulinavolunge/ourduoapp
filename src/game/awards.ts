@@ -7,6 +7,8 @@ import type {
   LeaderboardEntry,
   PairwiseCompatibility,
   PlayerStats,
+  SessionSummaryMetrics,
+  SurprisingMoment,
 } from "@/game/types";
 
 export function createEmptyPlayerStats(): PlayerStats {
@@ -110,7 +112,14 @@ export function buildAwards(session: GameSessionState): GameAward[] {
   const formatNames = (ids: string[]) =>
     ids.length === 1 ? nameOf(ids[0]) : ids.map(nameOf).join(" & ");
 
-  if (session.mode === "hot_seat" || session.mode === "mind_reader") {
+  const hasPredictions = session.players.some(
+    (p) => (session.stats[p.id]?.predictionAttempts ?? 0) > 0
+  );
+  const hasVotes = session.players.some(
+    (p) => (session.stats[p.id]?.votesReceived ?? 0) > 0
+  );
+
+  if (hasPredictions) {
     const bestReader = topIdsBy(session, (_id, st) => st.correctPredictions, 1);
     if (bestReader.ids.length > 0) {
       awards.push({
@@ -130,7 +139,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Shared Braincell",
         emoji: "🧠",
         playerIds: twin.ids,
-        subtitle: `Same answer + right guess ${twin.value}×! Spooky sync.`,
+        subtitle: `${formatNames(twin.ids)} matched & predicted ${twin.value}×!`,
         tone: "teal",
       });
     }
@@ -148,7 +157,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Total Open Book",
         emoji: "📖",
         playerIds: openBook.ids,
-        subtitle: `Everyone saw straight through ${formatNames(openBook.ids)}.`,
+        subtitle: `Everyone saw right through ${formatNames(openBook.ids)}.`,
         tone: "primary",
       });
     }
@@ -159,16 +168,16 @@ export function buildAwards(session: GameSessionState): GameAward[] {
     ) {
       awards.push({
         id: "international-mystery",
-        title: "Unreadable Enigma",
+        title: "Wildcard Enigma",
         emoji: "🕵️",
         playerIds: mystery.ids,
-        subtitle: `${formatNames(mystery.ids)} kept the room totally guessing.`,
+        subtitle: `${formatNames(mystery.ids)} kept everyone guessing.`,
         tone: "marigold",
       });
     }
   }
 
-  if (session.mode === "most_likely_to") {
+  if (hasVotes) {
     const mostVoted = topIdsBy(session, (_id, st) => st.votesReceived, 1);
     if (mostVoted.ids.length > 0) {
       awards.push({
@@ -176,7 +185,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Main Character Energy",
         emoji: "🎯",
         playerIds: mostVoted.ids,
-        subtitle: `${formatNames(mostVoted.ids)} took ${mostVoted.value} total ${mostVoted.value === 1 ? "nomination" : "nominations"}.`,
+        subtitle: `${formatNames(mostVoted.ids)} took ${mostVoted.value} total ${mostVoted.value === 1 ? "vote" : "votes"}.`,
         tone: "primary",
       });
     }
@@ -188,7 +197,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Honest Suspect",
         emoji: "🙋",
         playerIds: selfVoter.ids,
-        subtitle: `Self-reported ${selfVoter.value}× without blinking.`,
+        subtitle: `${formatNames(selfVoter.ids)} self-reported ${selfVoter.value}×!`,
         tone: "marigold",
       });
     }
@@ -200,7 +209,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Room Read Champion",
         emoji: "⚡",
         playerIds: hiveMind.ids,
-        subtitle: `Landed on the winning vote ${hiveMind.value}×.`,
+        subtitle: `${formatNames(hiveMind.ids)} called the verdict ${hiveMind.value}×.`,
         tone: "teal",
       });
     }
@@ -218,7 +227,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Fastest Gut Instinct",
         emoji: "⚡",
         playerIds: fastest.ids,
-        subtitle: `Averaged ${(fastest.value / 1000).toFixed(1)}s per dilemma!`,
+        subtitle: `${formatNames(fastest.ids)} averaged ${(fastest.value / 1000).toFixed(1)}s per pick.`,
         tone: "marigold",
       });
     }
@@ -230,7 +239,7 @@ export function buildAwards(session: GameSessionState): GameAward[] {
         title: "Vibe Magnet",
         emoji: "🧲",
         playerIds: hiveMind.ids,
-        subtitle: `Matched the group on ${hiveMind.value} choices.`,
+        subtitle: `${formatNames(hiveMind.ids)} synced on ${hiveMind.value} choices.`,
         tone: "cobalt",
       });
     }
@@ -250,6 +259,135 @@ export function buildAwards(session: GameSessionState): GameAward[] {
   }
 
   return awards.slice(0, 4);
+}
+
+/**
+ * Only returns real, non-fabricated accuracy / sync metrics derived strictly from played rounds.
+ */
+export function computeSessionSummaryMetrics(
+  session: GameSessionState
+): SessionSummaryMetrics[] {
+  const metrics: SessionSummaryMetrics[] = [];
+  const totalAttempts = session.players.reduce(
+    (sum, p) => sum + (session.stats[p.id]?.predictionAttempts ?? 0),
+    0
+  );
+  const totalCorrect = session.players.reduce(
+    (sum, p) => sum + (session.stats[p.id]?.correctPredictions ?? 0),
+    0
+  );
+
+  if (totalAttempts > 0) {
+    const pct = Math.round((totalCorrect / totalAttempts) * 100);
+    metrics.push({
+      label: "Read Accuracy",
+      value: `${pct}%`,
+      sublabel: `${totalCorrect} of ${totalAttempts} guesses`,
+    });
+  }
+
+  const mlRounds = session.roundHistory.filter((r) => r.kind === "most_likely_to");
+  if (mlRounds.length > 0) {
+    const unanimous = mlRounds.filter((r) => r.isUnanimous).length;
+    metrics.push({
+      label: "Unanimous Votes",
+      value: `${unanimous}/${mlRounds.length}`,
+      sublabel: unanimous === mlRounds.length ? "Total hive mind" : "Agreed rounds",
+    });
+  }
+
+  const compat = buildCompatibilityBreakdown(session);
+  if (compat) {
+    metrics.push({
+      label: compat.isTwoPlayer ? "Compatibility" : "Group Sync",
+      value: `${compat.overallPercent}%`,
+      sublabel: compat.verdictTitle,
+    });
+  }
+
+  metrics.push({
+    label: "Rounds Played",
+    value: `${session.mode === "this_or_that" ? session.questions.length : session.roundHistory.length}`,
+    sublabel: session.gameLength === "quick" ? "Quick game" : "Full game",
+  });
+
+  return metrics.slice(0, 2);
+}
+
+/**
+ * Picks the single most surprising real moment from the played match.
+ */
+export function computeSurprisingMoment(
+  session: GameSessionState
+): SurprisingMoment | null {
+  const nameOf = (id: string) =>
+    session.players.find((p) => p.id === id)?.name ?? "Someone";
+
+  // Priority 1: Hot Seat round where ZERO players guessed right
+  for (const r of session.roundHistory) {
+    if (r.kind === "hot_seat" && r.guesses.every((g) => !g.correct)) {
+      const secret = r.question.options?.[r.secretOptionIndex] ?? "";
+      return {
+        badge: "Biggest Curveball",
+        headline: r.displayPrompt,
+        detail: `${nameOf(r.hotSeatPlayerId)} picked "${secret}" — nobody saw it coming.`,
+      };
+    }
+  }
+
+  // Priority 2: Twin Telepathy in Mind Reader
+  for (const r of session.roundHistory) {
+    if (r.kind === "mind_reader") {
+      const twin = r.entries.find((e) => e.twinTelepathy);
+      if (twin) {
+        const opt = r.question.options?.[twin.targetActualOptionIndex] ?? "";
+        return {
+          badge: "Uncanny Mind-Meld",
+          headline: r.displayPrompt,
+          detail: `${nameOf(twin.playerId)} & ${nameOf(twin.targetPlayerId)} both picked "${opt}" and called it.`,
+        };
+      }
+    }
+  }
+
+  // Priority 3: Unanimous Most Likely To roast
+  for (const r of session.roundHistory) {
+    if (r.kind === "most_likely_to" && r.isUnanimous && r.winnerIds[0]) {
+      return {
+        badge: "Unanimous Verdict",
+        headline: r.displayPrompt,
+        detail: `Every single vote pointed straight at ${nameOf(r.winnerIds[0])}.`,
+      };
+    }
+  }
+
+  // Priority 4: Most divisive Blitz prompt
+  for (const r of session.roundHistory) {
+    if (r.kind === "this_or_that") {
+      const split = r.prompts.find((p) => p.optionAVoters.length > 0 && p.optionBVoters.length > 0);
+      if (split && split.question.options) {
+        return {
+          badge: "Biggest Split",
+          headline: split.question.prompt,
+          detail: `"${split.question.options[0]}" (${split.optionAVoters.length}) vs "${split.question.options[1]}" (${split.optionBVoters.length}).`,
+        };
+      }
+    }
+  }
+
+  // Priority 5: First Hot Seat reveal where everyone nailed it
+  for (const r of session.roundHistory) {
+    if (r.kind === "hot_seat" && r.isAllCorrect) {
+      const secret = r.question.options?.[r.secretOptionIndex] ?? "";
+      return {
+        badge: "Total Open Book",
+        headline: r.displayPrompt,
+        detail: `Everyone immediately knew ${nameOf(r.hotSeatPlayerId)} would pick "${secret}".`,
+      };
+    }
+  }
+
+  return null;
 }
 
 export function buildCompatibilityBreakdown(
@@ -354,32 +492,32 @@ export function buildCompatibilityBreakdown(
   let verdictTitle: string;
   let verdictSubtitle: string;
   if (isTwoPlayer) {
-    if (overallPercent >= 86) {
+    if (overallPercent >= 85) {
       verdictTitle = "One Shared Braincell";
-      verdictSubtitle = "Scary levels of sync. Are you sure you aren't clones?";
-    } else if (overallPercent >= 71) {
-      verdictTitle = "Synced Up Soulmates";
-      verdictSubtitle = "Same wavelength almost everywhere — with just enough spice.";
-    } else if (overallPercent >= 43) {
+      verdictSubtitle = "Scary levels of sync. Practically finishing sentences.";
+    } else if (overallPercent >= 66) {
+      verdictTitle = "Seriously In Sync";
+      verdictSubtitle = "Same wavelength almost everywhere — with a little spice.";
+    } else if (overallPercent >= 40) {
       verdictTitle = "Chaotic Balance";
-      verdictSubtitle = "Half mind-meld, half lively debate. Prime road-trip duo.";
+      verdictSubtitle = "Half mind-meld, half lively dinner debate.";
     } else if (overallPercent >= 20) {
       verdictTitle = "Electric Opposites";
-      verdictSubtitle = "You keep life interesting by almost never agreeing.";
+      verdictSubtitle = "Almost zero overlap — never a boring day.";
     } else {
       verdictTitle = "Two Separate Planets";
-      verdictSubtitle = "Remarkable commitment to opposite instincts!";
+      verdictSubtitle = "Remarkable dedication to opposite instincts!";
     }
   } else {
     if (overallPercent >= 75) {
       verdictTitle = "Telepathic Squad";
-      verdictSubtitle = "Your whole table shares one unstoppable instinct.";
+      verdictSubtitle = "The whole table shares one unstoppable instinct.";
     } else if (overallPercent >= 55) {
       verdictTitle = "Mostly In Sync";
       verdictSubtitle = "Solid common ground with a couple glorious holdouts.";
     } else {
       verdictTitle = "Glorious Debate Club";
-      verdictSubtitle = "Zero groupthink detected — dinner debates guaranteed.";
+      verdictSubtitle = "Zero groupthink detected — good luck picking dinner.";
     }
   }
 

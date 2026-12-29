@@ -1,65 +1,75 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, Check, Home, Lock, Timer, Zap } from "lucide-react";
+import { ArrowLeft, Check, Home, RefreshCw, Timer, Zap } from "lucide-react";
 import {
   BLITZ_TIMER_MS,
   computeBlitzSpeedBonus,
+  formatMindReaderTargetPrompt,
   formatQuestionPrompt,
 } from "@/game/engine";
 import type {
   Audience,
   BlitzPick,
-  GameMode,
   GameQuestion,
+  PlayableCardMode,
   Player,
   TurnActor,
   TurnSubmission,
 } from "@/game/types";
+import { ExpressiveAvatar } from "@/components/game/illustrations";
 import { SoundToggleButton } from "@/components/game/SoundToggleButton";
+import { haptics } from "@/platform/haptics";
 import { sound } from "@/lib/sound";
 import { cn } from "@/lib/utils";
 
 interface ActiveTurnViewProps {
   audience: Audience;
-  mode: GameMode;
+  cardMode: PlayableCardMode;
   actor: TurnActor;
   player: Player;
   players: Player[];
+  partnerPlayer?: Player;
   targetPlayer?: Player;
   question: GameQuestion;
   allQuestions: GameQuestion[];
   roundIndex: number;
   totalRounds: number;
+  isBonusRound: boolean;
+  canSkip: boolean;
   turnToken: number;
   muted: boolean;
   onToggleMute: () => void;
   onSubmit: (turnToken: number, submission: TurnSubmission) => void;
+  onSkip: (turnToken: number) => void;
   onExit: () => void;
 }
 
-const OPTION_LETTERS = ["A", "B", "C", "D"];
+const LETTERS = ["A", "B", "C", "D"];
 
 export function ActiveTurnView({
   audience,
-  mode,
+  cardMode,
   actor,
   player,
   players,
+  partnerPlayer,
   targetPlayer,
   question,
   allQuestions,
   roundIndex,
   totalRounds,
+  isBonusRound,
+  canSkip,
   turnToken,
   muted,
   onToggleMute,
   onSubmit,
+  onSkip,
   onExit,
 }: ActiveTurnViewProps) {
-  const [selectedOption, setSelectedOption] = useState<number | null>(null);
-  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [lockedChoice, setLockedChoice] = useState<number | string | null>(null);
 
-  // Mind Reader 2-substep state inside the single private handoff
+  // Mind Reader 2-substep state inside one private handoff
   const [mrStep, setMrStep] = useState<"own" | "predict">("own");
   const [mrOwn, setMrOwn] = useState<number | null>(null);
   const [mrPredict, setMrPredict] = useState<number | null>(null);
@@ -69,18 +79,21 @@ export function ActiveTurnView({
   const [blitzPicks, setBlitzPicks] = useState<BlitzPick[]>([]);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [blitzLocked, setBlitzLocked] = useState(false);
+
   const promptStartedAtRef = useRef<number>(Date.now());
   const lastTickSecRef = useRef<number | null>(null);
-  const blitzTimeoutRef = useRef<number | null>(null);
+  const actionTimeoutRef = useRef<number | null>(null);
 
-  // Reset local selections cleanly on every new turnToken
-  useEffect(() => {
-    if (blitzTimeoutRef.current !== null) {
-      window.clearTimeout(blitzTimeoutRef.current);
-      blitzTimeoutRef.current = null;
+  const clearTimer = () => {
+    if (actionTimeoutRef.current !== null) {
+      window.clearTimeout(actionTimeoutRef.current);
+      actionTimeoutRef.current = null;
     }
-    setSelectedOption(null);
-    setSelectedTargetId(null);
+  };
+
+  useEffect(() => {
+    clearTimer();
+    setLockedChoice(null);
     setMrStep("own");
     setMrOwn(null);
     setMrPredict(null);
@@ -90,17 +103,12 @@ export function ActiveTurnView({
     setBlitzLocked(false);
     promptStartedAtRef.current = Date.now();
     lastTickSecRef.current = null;
-    return () => {
-      if (blitzTimeoutRef.current !== null) {
-        window.clearTimeout(blitzTimeoutRef.current);
-        blitzTimeoutRef.current = null;
-      }
-    };
-  }, [turnToken]);
+    return clearTimer;
+  }, [turnToken, question.id]);
 
-  // Blitz countdown timer (8s per prompt -> Overtime keeps play unblocked with 0 speed bonus)
+  // Blitz 8s countdown timer
   useEffect(() => {
-    if (mode !== "this_or_that") return;
+    if (cardMode !== "this_or_that") return;
     promptStartedAtRef.current = Date.now();
     lastTickSecRef.current = null;
     setElapsedMs(0);
@@ -110,14 +118,67 @@ export function ActiveTurnView({
       setElapsedMs(elapsed);
 
       const remainingSec = Math.ceil((BLITZ_TIMER_MS - elapsed) / 1000);
-      if (remainingSec <= 3 && remainingSec >= 1 && lastTickSecRef.current !== remainingSec) {
+      if (
+        remainingSec <= 3 &&
+        remainingSec >= 1 &&
+        lastTickSecRef.current !== remainingSec
+      ) {
         lastTickSecRef.current = remainingSec;
         sound.tick(remainingSec === 1);
       }
     }, 60);
 
     return () => window.clearInterval(interval);
-  }, [mode, blitzIdx, turnToken]);
+  }, [cardMode, blitzIdx, turnToken]);
+
+  const handleHotSeatTap = (optionIndex: number) => {
+    if (lockedChoice !== null) return;
+    setLockedChoice(optionIndex);
+    sound.lockIn();
+    haptics.medium();
+    clearTimer();
+    actionTimeoutRef.current = window.setTimeout(() => {
+      onSubmit(turnToken, { kind: "hot_seat", optionIndex });
+    }, 220);
+  };
+
+  const handleMostLikelyTap = (targetPlayerId: string) => {
+    if (lockedChoice !== null) return;
+    setLockedChoice(targetPlayerId);
+    sound.lockIn();
+    haptics.medium();
+    clearTimer();
+    actionTimeoutRef.current = window.setTimeout(() => {
+      onSubmit(turnToken, { kind: "most_likely_to", targetPlayerId });
+    }, 220);
+  };
+
+  const handleMindReaderTap = (optionIndex: number) => {
+    if (lockedChoice !== null) return;
+    if (mrStep === "own") {
+      setMrOwn(optionIndex);
+      sound.tap();
+      haptics.light();
+      clearTimer();
+      actionTimeoutRef.current = window.setTimeout(() => {
+        setMrStep("predict");
+      }, 200);
+    } else if (actor.targetPlayerId && mrOwn !== null) {
+      setMrPredict(optionIndex);
+      setLockedChoice(optionIndex);
+      sound.lockIn();
+      haptics.medium();
+      clearTimer();
+      actionTimeoutRef.current = window.setTimeout(() => {
+        onSubmit(turnToken, {
+          kind: "mind_reader",
+          ownOptionIndex: mrOwn,
+          targetPlayerId: actor.targetPlayerId!,
+          predictedOptionIndex: optionIndex,
+        });
+      }, 220);
+    }
+  };
 
   const handleBlitzChoice = (optionIndex: 0 | 1) => {
     if (blitzLocked) return;
@@ -128,6 +189,7 @@ export function ActiveTurnView({
     const elapsed = Math.max(0, Date.now() - promptStartedAtRef.current);
     const speedBonus = computeBlitzSpeedBonus(elapsed);
     sound.blitzPick(blitzIdx);
+    haptics.light();
 
     const nextPick: BlitzPick = {
       questionId: currentQ.id,
@@ -140,47 +202,29 @@ export function ActiveTurnView({
 
     if (nextPicks.length >= allQuestions.length) {
       sound.lockIn();
+      haptics.success();
       onSubmit(turnToken, { kind: "this_or_that", picks: nextPicks });
       return;
     }
 
-    // 320ms throttle avoids accidental double-tap skipping the next rapid card
-    blitzTimeoutRef.current = window.setTimeout(() => {
-      blitzTimeoutRef.current = null;
+    clearTimer();
+    actionTimeoutRef.current = window.setTimeout(() => {
       setBlitzIdx((i) => i + 1);
       setBlitzLocked(false);
-    }, 320);
+    }, 280);
   };
 
-  const canLockStandard =
-    (mode === "hot_seat" && selectedOption !== null) ||
-    (mode === "most_likely_to" && selectedTargetId !== null) ||
-    (mode === "mind_reader" && mrStep === "predict" && mrOwn !== null && mrPredict !== null);
+  const hotSeatOrMindPrompt = formatQuestionPrompt(question, actor.role, {
+    playerName: targetPlayer?.name,
+    partnerName: partnerPlayer?.name,
+    targetName: targetPlayer?.name,
+  });
 
-  const handleLockStandard = () => {
-    if (mode === "hot_seat" && selectedOption !== null) {
-      sound.lockIn();
-      onSubmit(turnToken, { kind: "hot_seat", optionIndex: selectedOption });
-    } else if (mode === "most_likely_to" && selectedTargetId !== null) {
-      sound.lockIn();
-      onSubmit(turnToken, { kind: "most_likely_to", targetPlayerId: selectedTargetId });
-    } else if (
-      mode === "mind_reader" &&
-      mrOwn !== null &&
-      mrPredict !== null &&
-      actor.targetPlayerId
-    ) {
-      sound.lockIn();
-      onSubmit(turnToken, {
-        kind: "mind_reader",
-        ownOptionIndex: mrOwn,
-        targetPlayerId: actor.targetPlayerId,
-        predictedOptionIndex: mrPredict,
-      });
-    }
-  };
+  const mrPredictPrompt =
+    cardMode === "mind_reader" && targetPlayer
+      ? formatMindReaderTargetPrompt(question, targetPlayer.name)
+      : "";
 
-  const promptText = formatQuestionPrompt(question, actor.role, targetPlayer?.name);
   const blitzQuestion = allQuestions[blitzIdx];
   const remainingPct = Math.max(0, 100 - (elapsedMs / BLITZ_TIMER_MS) * 100);
   const isOvertime = elapsedMs >= BLITZ_TIMER_MS;
@@ -188,211 +232,246 @@ export function ActiveTurnView({
   return (
     <div
       data-audience={audience}
-      className="min-h-[100dvh] bg-paper text-foreground safe-top flex flex-col"
+      className="min-h-[100dvh] aud-surface safe-top safe-bottom flex flex-col"
     >
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-28">
-        {/* Top bar */}
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-6">
+        {/* Clean compact top bar */}
         <header className="flex items-center justify-between pt-2 pb-4 gap-2">
           <button
             type="button"
             onClick={onExit}
             aria-label="Back to home"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-border bg-card text-foreground hover:bg-secondary"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl soft-pill-btn"
           >
             <Home className="h-4 w-4" />
           </button>
 
-          <div className="flex items-center gap-2 rounded-full border-2 border-border bg-card px-3 py-1 min-w-0">
-            <span
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs text-white"
-              style={{ backgroundColor: player.color }}
-            >
-              {player.emoji}
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/85 border border-white px-3 py-1 shadow-sm min-w-0">
+            <ExpressiveAvatar avatar={player.emoji} size={24} />
+            <span className="truncate text-xs font-extrabold aud-ink-dark">
+              {player.name}
             </span>
-            <span className="truncate text-xs font-extrabold">{player.name}</span>
-            <span className="text-[11px] font-bold text-muted-foreground shrink-0">
-              {mode === "this_or_that"
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold",
+                isBonusRound ? "aud-accent-pill" : "bg-black/5 aud-ink-dark/80"
+              )}
+            >
+              {cardMode === "this_or_that"
                 ? `${blitzIdx + 1}/${allQuestions.length}`
+                : isBonusRound
+                ? "2× Bonus"
                 : `R${roundIndex + 1}/${totalRounds}`}
             </span>
           </div>
 
-          <SoundToggleButton muted={muted} onToggle={onToggleMute} />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canSkip && (
+              <button
+                type="button"
+                id="skip-question-btn"
+                onClick={() => {
+                  sound.tap();
+                  haptics.light();
+                  onSkip(turnToken);
+                }}
+                aria-label="Swap question without penalty"
+                title="Swap question"
+                className="inline-flex h-10 items-center gap-1 rounded-2xl soft-pill-btn px-2.5 text-[11px] font-extrabold aud-ink-dark"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Swap</span>
+              </button>
+            )}
+            <SoundToggleButton muted={muted} onToggle={onToggleMute} />
+          </div>
         </header>
 
-        {/* MODE 1: HOT SEAT */}
-        {mode === "hot_seat" && question.options && (
+        {/* HOT SEAT — 1-Tap Auto-Lock */}
+        {cardMode === "hot_seat" && question.options && (
           <main className="flex flex-1 flex-col">
-            <div className="card-tactile rounded-3xl p-5 mb-4">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <span className="rounded-full aud-tint-bg px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+            <motion.div
+              key={question.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="soft-card rounded-[2rem] p-5 mb-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="rounded-full aud-tint-bg px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider">
                   {actor.role === "hot_seat"
-                    ? "You're in the Hot Seat"
-                    : `Read ${targetPlayer?.name ?? "Host"}`}
+                    ? "Your Answer"
+                    : `Predict ${targetPlayer?.name ?? "Host"}`}
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  {question.spiceTag}
-                </span>
+                {isBonusRound && (
+                  <span className="rounded-full aud-accent-pill px-2.5 py-0.5 text-[10px] font-extrabold">
+                    2× PTS
+                  </span>
+                )}
               </div>
-              <h1 className="font-display text-[1.4rem] leading-[1.18] font-bold text-foreground">
-                {promptText}
+              <h1 className="font-display text-[1.42rem] leading-[1.2] font-bold aud-ink-dark">
+                {hotSeatOrMindPrompt}
               </h1>
-            </div>
+            </motion.div>
 
             <div className="flex flex-col gap-2.5">
               {question.options.map((opt, idx) => {
-                const selected = selectedOption === idx;
+                const selected = lockedChoice === idx;
                 return (
-                  <button
+                  <motion.button
                     key={idx}
                     type="button"
                     id={`option-${idx}`}
-                    onClick={() => {
-                      sound.tap();
-                      setSelectedOption(idx);
-                    }}
+                    whileTap={{ scale: 0.98 }}
+                    disabled={lockedChoice !== null}
+                    onClick={() => handleHotSeatTap(idx)}
                     className={cn(
-                      "flex min-h-[58px] w-full items-center gap-3 rounded-2xl border-2 px-3.5 py-3 text-left transition-all",
-                      selected
-                        ? "aud-border aud-tint-bg shadow-[0_3px_0_hsl(var(--aud-ink))]"
-                        : "border-border bg-card shadow-[0_3px_0_hsl(32_22%_83%)] hover:border-foreground/30"
+                      "flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left transition-all",
+                      selected ? "soft-card-active" : "soft-card hover:bg-white"
                     )}
                   >
                     <span
                       className={cn(
                         "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold",
-                        selected ? "aud-bg" : "bg-secondary text-foreground"
+                        selected ? "aud-gradient-bg" : "aud-tint-bg"
                       )}
                     >
-                      {selected ? <Check className="h-4 w-4" /> : OPTION_LETTERS[idx]}
+                      {selected ? <Check className="h-4 w-4" /> : LETTERS[idx]}
                     </span>
-                    <span className="text-sm font-bold leading-snug text-foreground">
+                    <span className="text-[15px] font-extrabold leading-snug aud-ink-dark">
                       {opt}
                     </span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
           </main>
         )}
 
-        {/* MODE 2: WHO'S MOST LIKELY TO */}
-        {mode === "most_likely_to" && (
+        {/* MOST LIKELY TO — 1-Tap Auto-Lock */}
+        {cardMode === "most_likely_to" && (
           <main className="flex flex-1 flex-col">
-            <div className="card-tactile rounded-3xl p-5 mb-4">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <span className="rounded-full aud-tint-bg px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+            <motion.div
+              key={question.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="soft-card rounded-[2rem] p-5 mb-4"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="rounded-full aud-tint-bg px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider">
                   Secret Vote
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  {question.spiceTag}
-                </span>
+                {isBonusRound && (
+                  <span className="rounded-full aud-accent-pill px-2.5 py-0.5 text-[10px] font-extrabold">
+                    2× PTS
+                  </span>
+                )}
               </div>
-              <h1 className="font-display text-[1.4rem] leading-[1.18] font-bold text-foreground">
+              <h1 className="font-display text-[1.48rem] leading-[1.18] font-bold aud-ink-dark">
                 {question.prompt}
               </h1>
-            </div>
+            </motion.div>
 
             <div
               className={cn(
                 "grid gap-2.5",
                 players.length <= 2 ? "grid-cols-1" : "grid-cols-2",
-                players.length > 8 && "max-h-[48dvh] overflow-y-auto pr-1 pb-2"
+                players.length > 8 && "max-h-[56dvh] overflow-y-auto pr-0.5 pb-2"
               )}
             >
               {players.map((candidate) => {
-                const selected = selectedTargetId === candidate.id;
+                const selected = lockedChoice === candidate.id;
                 const isSelf = candidate.id === player.id;
                 return (
-                  <button
+                  <motion.button
                     key={candidate.id}
                     type="button"
                     id={`vote-${candidate.id}`}
-                    onClick={() => {
-                      sound.tap();
-                      setSelectedTargetId(candidate.id);
-                    }}
+                    whileTap={{ scale: 0.97 }}
+                    disabled={lockedChoice !== null}
+                    onClick={() => handleMostLikelyTap(candidate.id)}
                     className={cn(
-                      "flex items-center gap-3 rounded-2xl border-2 p-3 text-left transition-all",
-                      players.length <= 2 ? "min-h-[72px]" : "min-h-[60px]",
-                      selected
-                        ? "aud-border aud-tint-bg shadow-[0_3px_0_hsl(var(--aud-ink))]"
-                        : "border-border bg-card shadow-[0_3px_0_hsl(32_22%_83%)] hover:border-foreground/30"
+                      "flex items-center gap-3 rounded-2xl p-3.5 text-left transition-all",
+                      players.length <= 2 ? "min-h-[76px]" : "min-h-[66px]",
+                      selected ? "soft-card-active" : "soft-card hover:bg-white"
                     )}
                   >
-                    <span
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl text-white shadow-sm"
-                      style={{ backgroundColor: candidate.color }}
-                    >
-                      {candidate.emoji}
-                    </span>
+                    <ExpressiveAvatar
+                      avatar={candidate.emoji}
+                      size={players.length <= 2 ? 48 : 38}
+                      reaction={selected ? "excited" : "idle"}
+                    />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-extrabold text-foreground">
+                      <p className="text-[15px] font-extrabold aud-ink-dark leading-tight break-words">
                         {candidate.name}
                       </p>
                       {isSelf && (
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                          You (self-vote)
+                        <p className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+                          You
                         </p>
                       )}
                     </div>
                     {selected && (
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full aud-bg">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full aud-gradient-bg">
                         <Check className="h-3.5 w-3.5" />
                       </span>
                     )}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
           </main>
         )}
 
-        {/* MODE 3: MIND READER (2-substep single pass) */}
-        {mode === "mind_reader" && question.options && (
+        {/* MIND READER — Smooth 2-Step 1-Tap Flow */}
+        {cardMode === "mind_reader" && question.options && (
           <main className="flex flex-1 flex-col">
             <div className="mb-3 flex items-center gap-2">
               <div
                 className={cn(
-                  "h-2 flex-1 rounded-full",
-                  mrStep === "own" ? "aud-bg" : "bg-success"
+                  "h-2 flex-1 rounded-full transition-colors",
+                  mrStep === "own" ? "aud-gradient-bg" : "bg-emerald-500"
                 )}
               />
               <div
                 className={cn(
-                  "h-2 flex-1 rounded-full",
-                  mrStep === "predict" ? "aud-bg" : "bg-secondary"
+                  "h-2 flex-1 rounded-full transition-colors",
+                  mrStep === "predict" ? "aud-gradient-bg" : "bg-white/70"
                 )}
               />
             </div>
 
             <AnimatePresence mode="wait">
               <motion.div
-                key={mrStep}
-                initial={{ opacity: 0, x: mrStep === "predict" ? 20 : -20 }}
+                key={`${question.id}-${mrStep}`}
+                initial={{ opacity: 0, x: mrStep === "predict" ? 18 : -18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: mrStep === "predict" ? -20 : 20 }}
-                transition={{ duration: 0.18 }}
+                exit={{ opacity: 0, x: mrStep === "predict" ? -18 : 18 }}
+                transition={{ duration: 0.16 }}
+                className="flex flex-col flex-1"
               >
-                <div className="card-tactile rounded-3xl p-5 mb-4">
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <span className="rounded-full aud-tint-bg px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+                <div className="soft-card rounded-[2rem] p-5 mb-4">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="rounded-full aud-tint-bg px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider">
                       {mrStep === "own"
-                        ? "Step 1 · Your Own Pick"
-                        : `Step 2 · Predict ${targetPlayer?.name ?? "Target"}`}
+                        ? "1 of 2 · For Yourself"
+                        : `2 of 2 · Guess ${targetPlayer?.name ?? "Target"}`}
                     </span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      {question.spiceTag}
-                    </span>
+                    {mrStep === "predict" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.tap();
+                          setMrStep("own");
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-extrabold aud-text"
+                      >
+                        <ArrowLeft className="h-3 w-3" /> Back
+                      </button>
+                    )}
                   </div>
-                  <h1 className="font-display text-[1.32rem] leading-[1.2] font-bold text-foreground">
-                    {question.prompt}
+                  <h1 className="font-display text-[1.38rem] leading-[1.2] font-bold aud-ink-dark">
+                    {mrStep === "own" ? hotSeatOrMindPrompt : mrPredictPrompt}
                   </h1>
-                  {mrStep === "predict" && targetPlayer && (
-                    <p className="mt-2 text-xs font-bold aud-text-deep">
-                      What did {targetPlayer.emoji} {targetPlayer.name} pick for themselves?
-                    </p>
-                  )}
                 </div>
 
                 <div className="flex flex-col gap-2.5">
@@ -400,37 +479,30 @@ export function ActiveTurnView({
                     const selected =
                       mrStep === "own" ? mrOwn === idx : mrPredict === idx;
                     return (
-                      <button
+                      <motion.button
                         key={idx}
                         type="button"
                         id={`mr-${mrStep}-option-${idx}`}
-                        onClick={() => {
-                          sound.tap();
-                          if (mrStep === "own") {
-                            setMrOwn(idx);
-                          } else {
-                            setMrPredict(idx);
-                          }
-                        }}
+                        whileTap={{ scale: 0.98 }}
+                        disabled={lockedChoice !== null}
+                        onClick={() => handleMindReaderTap(idx)}
                         className={cn(
-                          "flex min-h-[56px] w-full items-center gap-3 rounded-2xl border-2 px-3.5 py-3 text-left transition-all",
-                          selected
-                            ? "aud-border aud-tint-bg shadow-[0_3px_0_hsl(var(--aud-ink))]"
-                            : "border-border bg-card shadow-[0_3px_0_hsl(32_22%_83%)] hover:border-foreground/30"
+                          "flex min-h-[58px] w-full items-center gap-3 rounded-2xl px-4 py-3.5 text-left transition-all",
+                          selected ? "soft-card-active" : "soft-card hover:bg-white"
                         )}
                       >
                         <span
                           className={cn(
                             "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold",
-                            selected ? "aud-bg" : "bg-secondary text-foreground"
+                            selected ? "aud-gradient-bg" : "aud-tint-bg"
                           )}
                         >
-                          {selected ? <Check className="h-4 w-4" /> : OPTION_LETTERS[idx]}
+                          {selected ? <Check className="h-4 w-4" /> : LETTERS[idx]}
                         </span>
-                        <span className="text-sm font-bold leading-snug text-foreground">
+                        <span className="text-[15px] font-extrabold leading-snug aud-ink-dark">
                           {opt}
                         </span>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -439,145 +511,88 @@ export function ActiveTurnView({
           </main>
         )}
 
-        {/* MODE 4: THIS OR THAT BLITZ */}
-        {mode === "this_or_that" && blitzQuestion && blitzQuestion.options && (
-          <main className="flex flex-1 flex-col justify-between py-2">
-            <div>
-              {/* Countdown bar */}
-              <div className="mb-4">
-                <div className="flex items-center justify-between text-[11px] font-extrabold mb-1.5">
-                  <span className="inline-flex items-center gap-1 text-foreground">
-                    <Timer className="h-3.5 w-3.5" />
-                    {isOvertime ? "Overtime — tap your gut pick!" : `${((BLITZ_TIMER_MS - elapsedMs) / 1000).toFixed(1)}s`}
-                  </span>
-                  <span className="inline-flex items-center gap-1 aud-text-deep">
-                    <Zap className="h-3 w-3" />
-                    {isOvertime ? "+0 speed" : `+${computeBlitzSpeedBonus(elapsedMs)} speed`}
-                  </span>
-                </div>
-                <div className="h-3 w-full overflow-hidden rounded-full bg-secondary border border-border">
-                  <div
-                    className={cn(
-                      "h-full transition-[width] duration-75",
-                      isOvertime
-                        ? "bg-destructive w-full"
-                        : remainingPct < 35
-                        ? "bg-marigold"
-                        : "aud-bg"
-                    )}
-                    style={{ width: isOvertime ? "100%" : `${remainingPct}%` }}
-                  />
-                </div>
+        {/* THIS OR THAT BLITZ */}
+        {cardMode === "this_or_that" && blitzQuestion && blitzQuestion.options && (
+          <main className="flex flex-1 flex-col justify-center pb-6">
+            <div className="mb-4">
+              <div className="flex items-center justify-between text-xs font-extrabold mb-1.5 aud-ink-dark">
+                <span className="inline-flex items-center gap-1">
+                  <Timer className="h-3.5 w-3.5" />
+                  {isOvertime
+                    ? "Overtime — pick fast!"
+                    : `${((BLITZ_TIMER_MS - elapsedMs) / 1000).toFixed(1)}s`}
+                </span>
+                <span className="inline-flex items-center gap-1 aud-text">
+                  <Zap className="h-3.5 w-3.5" />
+                  {isOvertime ? "+0" : `+${computeBlitzSpeedBonus(elapsedMs)}`}
+                </span>
               </div>
-
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={blitzQuestion.id}
-                  initial={{ opacity: 0, scale: 0.96, y: 12 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: -12 }}
-                  transition={{ duration: 0.16 }}
-                  className="flex flex-col gap-3"
-                >
-                  <div className="text-center py-2">
-                    <span className="rounded-full aud-tint-bg px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
-                      {blitzQuestion.spiceTag}
-                    </span>
-                    <h1 className="font-display text-3xl font-extrabold leading-tight tracking-tight mt-3">
-                      {blitzQuestion.prompt}
-                    </h1>
-                  </div>
-
-                  <button
-                    type="button"
-                    id="blitz-option-0"
-                    disabled={blitzLocked}
-                    onClick={() => handleBlitzChoice(0)}
-                    className="flex min-h-[126px] w-full flex-col items-center justify-center rounded-3xl border-2 aud-border aud-bg p-5 text-center shadow-[0_5px_0_hsl(var(--aud-lip))] active:translate-y-[3px] active:shadow-[0_2px_0_hsl(var(--aud-lip))] transition-transform disabled:opacity-70"
-                  >
-                    <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] opacity-80 mb-1.5">
-                      Option A
-                    </span>
-                    <span className="font-display text-xl font-extrabold leading-snug">
-                      {blitzQuestion.options[0]}
-                    </span>
-                  </button>
-
-                  <div className="flex items-center justify-center gap-3">
-                    <div className="h-px flex-1 bg-border" />
-                    <span className="font-display text-xs font-extrabold uppercase tracking-widest text-muted-foreground">
-                      or
-                    </span>
-                    <div className="h-px flex-1 bg-border" />
-                  </div>
-
-                  <button
-                    type="button"
-                    id="blitz-option-1"
-                    disabled={blitzLocked}
-                    onClick={() => handleBlitzChoice(1)}
-                    className="flex min-h-[126px] w-full flex-col items-center justify-center rounded-3xl border-2 border-foreground bg-foreground text-background p-5 text-center shadow-[0_5px_0_hsl(228_30%_6%)] active:translate-y-[3px] active:shadow-[0_2px_0_hsl(228_30%_6%)] transition-transform disabled:opacity-70"
-                  >
-                    <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] opacity-75 mb-1.5">
-                      Option B
-                    </span>
-                    <span className="font-display text-xl font-extrabold leading-snug">
-                      {blitzQuestion.options[1]}
-                    </span>
-                  </button>
-                </motion.div>
-              </AnimatePresence>
+              <div className="h-3 w-full overflow-hidden rounded-full bg-white/80 border border-white shadow-inner">
+                <div
+                  className={cn(
+                    "h-full transition-[width] duration-75 rounded-full",
+                    isOvertime
+                      ? "bg-rose-500 w-full"
+                      : remainingPct < 35
+                      ? "bg-amber-400"
+                      : "aud-gradient-bg"
+                  )}
+                  style={{ width: isOvertime ? "100%" : `${remainingPct}%` }}
+                />
+              </div>
             </div>
+
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={blitzQuestion.id}
+                initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: -10 }}
+                transition={{ duration: 0.14 }}
+                className="flex flex-col gap-3"
+              >
+                <div className="text-center py-2">
+                  <h1 className="font-display text-3xl font-bold leading-tight aud-ink-dark">
+                    {blitzQuestion.prompt}
+                  </h1>
+                </div>
+
+                <button
+                  type="button"
+                  id="blitz-option-0"
+                  disabled={blitzLocked}
+                  onClick={() => handleBlitzChoice(0)}
+                  className="flex min-h-[128px] w-full flex-col items-center justify-center rounded-[2rem] soft-cta p-5 text-center disabled:opacity-75"
+                >
+                  <span className="font-display text-2xl font-bold leading-snug">
+                    {blitzQuestion.options[0]}
+                  </span>
+                </button>
+
+                <div className="flex items-center justify-center gap-3">
+                  <div className="h-px flex-1 bg-black/10" />
+                  <span className="font-display text-xs font-bold uppercase tracking-widest opacity-55">
+                    or
+                  </span>
+                  <div className="h-px flex-1 bg-black/10" />
+                </div>
+
+                <button
+                  type="button"
+                  id="blitz-option-1"
+                  disabled={blitzLocked}
+                  onClick={() => handleBlitzChoice(1)}
+                  className="flex min-h-[128px] w-full flex-col items-center justify-center rounded-[2rem] aud-curtain text-white p-5 text-center shadow-[0_5px_0_rgba(18,12,30,0.65),0_12px_26px_-8px_rgba(18,12,30,0.4)] active:translate-y-[3px] transition-transform disabled:opacity-75"
+                >
+                  <span className="font-display text-2xl font-bold leading-snug">
+                    {blitzQuestion.options[1]}
+                  </span>
+                </button>
+              </motion.div>
+            </AnimatePresence>
           </main>
         )}
       </div>
-
-      {/* Bottom Lock Bar for untimed modes */}
-      {mode !== "this_or_that" && (
-        <div className="fixed bottom-0 inset-x-0 z-20 border-t border-border/80 bg-background/95 backdrop-blur-sm safe-bottom">
-          <div className="mx-auto max-w-md px-4 pt-3 flex gap-2.5">
-            {mode === "mind_reader" && mrStep === "predict" && (
-              <button
-                type="button"
-                onClick={() => {
-                  sound.tap();
-                  setMrStep("own");
-                }}
-                aria-label="Back to your answer"
-                className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border bg-card btn-tactile-neutral"
-              >
-                <ArrowLeft className="h-5 w-5" />
-              </button>
-            )}
-
-            {mode === "mind_reader" && mrStep === "own" ? (
-              <button
-                type="button"
-                id="mr-next-btn"
-                disabled={mrOwn === null}
-                onClick={() => {
-                  sound.tap();
-                  setMrStep("predict");
-                }}
-                className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl aud-bg btn-tactile font-display text-lg font-extrabold disabled:opacity-40"
-              >
-                Next: Predict {targetPlayer?.name ?? "Target"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                id="lock-turn-btn"
-                disabled={!canLockStandard}
-                onClick={handleLockStandard}
-                className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl aud-bg btn-tactile font-display text-lg font-extrabold disabled:opacity-40"
-              >
-                <Lock className="h-5 w-5" />
-                Lock In &amp; Hide
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

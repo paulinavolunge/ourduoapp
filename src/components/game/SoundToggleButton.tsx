@@ -22,10 +22,10 @@ export function SoundToggleButton({
       aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
       title={muted ? "Sound off — tap to unmute" : "Sound on — tap to mute"}
       className={cn(
-        "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 transition-colors",
+        "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl transition-all active:scale-95",
         variant === "dark"
-          ? "border-white/20 bg-white/10 text-curtain-foreground hover:bg-white/20"
-          : "border-border bg-card text-foreground hover:bg-secondary",
+          ? "border border-white/25 bg-white/15 text-white hover:bg-white/25 backdrop-blur-md"
+          : "soft-pill-btn text-foreground",
         className
       )}
     >

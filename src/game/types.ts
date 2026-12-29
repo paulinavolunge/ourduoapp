@@ -1,10 +1,16 @@
+import type { AvatarId } from "@/components/game/illustrations";
+
 export type Audience = "couples" | "friends" | "family";
 
-export type GameMode =
+export type PlayableCardMode =
   | "hot_seat"
   | "most_likely_to"
   | "mind_reader"
   | "this_or_that";
+
+export type GameMode = PlayableCardMode | "party_mix";
+
+export type GameLength = "quick" | "full";
 
 export interface AudienceMeta {
   id: Audience;
@@ -14,6 +20,7 @@ export interface AudienceMeta {
   max: number;
   emoji: string;
   defaultNames: string[];
+  defaultAvatars: AvatarId[];
 }
 
 export const AUDIENCE_LIMITS: Record<Audience, AudienceMeta> = {
@@ -23,26 +30,29 @@ export const AUDIENCE_LIMITS: Record<Audience, AudienceMeta> = {
     tagline: "Just the two of you",
     min: 2,
     max: 2,
-    emoji: "💛",
+    emoji: "💕",
     defaultNames: ["Alex", "Sam"],
+    defaultAvatars: ["fox", "cat"],
   },
   friends: {
     id: "friends",
     label: "Friends",
-    tagline: "2–12 players · bold & funny",
+    tagline: "2–12 players",
     min: 2,
     max: 12,
     emoji: "⚡",
     defaultNames: ["Maya", "Jordan", "Devon"],
+    defaultAvatars: ["star", "cool", "wink"],
   },
   family: {
     id: "family",
     label: "Family",
-    tagline: "2–16 players · all-ages fun",
+    tagline: "2–16 players",
     min: 2,
     max: 16,
-    emoji: "🏡",
+    emoji: "☀️",
     defaultNames: ["Mom", "Dad", "Taylor"],
+    defaultAvatars: ["sunny", "bear", "dino"],
   },
 };
 
@@ -52,8 +62,8 @@ export interface GameModeMeta {
   shortTitle: string;
   hook: string;
   badge: string;
-  defaultRounds: number;
-  estMinutes: string;
+  quickRounds: number;
+  fullRounds: number;
 }
 
 export const GAME_MODES: GameModeMeta[] = [
@@ -61,63 +71,71 @@ export const GAME_MODES: GameModeMeta[] = [
     id: "hot_seat",
     title: "Hot Seat",
     shortTitle: "Hot Seat",
-    hook: "One secret answer. Everyone else tries to read you.",
-    badge: "Most Popular",
-    defaultRounds: 6,
-    estMinutes: "5 min",
+    hook: "One secret pick. Others guess.",
+    badge: "Classic",
+    quickRounds: 3,
+    fullRounds: 6,
   },
   {
     id: "most_likely_to",
-    title: "Who's Most Likely To",
+    title: "Most Likely To",
     shortTitle: "Most Likely",
-    hook: "Secret finger-pointing, vote bars & cheeky roasts.",
-    badge: "Group Laughs",
-    defaultRounds: 6,
-    estMinutes: "4 min",
+    hook: "Secret votes & instant roasts.",
+    badge: "Funniest",
+    quickRounds: 3,
+    fullRounds: 6,
   },
   {
     id: "mind_reader",
     title: "Mind Reader",
     shortTitle: "Mind Reader",
-    hook: "Lock your move, then predict your target's pick.",
-    badge: "Big Points",
-    defaultRounds: 4,
-    estMinutes: "5 min",
+    hook: "Pick yours, predict theirs.",
+    badge: "Deep Sync",
+    quickRounds: 3,
+    fullRounds: 5,
   },
   {
     id: "this_or_that",
     title: "This or That Blitz",
     shortTitle: "Blitz",
-    hook: "Rapid 7-choice sprint + compatibility breakdown.",
-    badge: "Fast Pace",
-    defaultRounds: 7,
-    estMinutes: "3 min",
+    hook: "Fast choices & sync score.",
+    badge: "Fast",
+    quickRounds: 4,
+    fullRounds: 6,
+  },
+  {
+    id: "party_mix",
+    title: "Party Mix",
+    shortTitle: "Party Mix",
+    hook: "Random shuffle of every mode!",
+    badge: "Surprise",
+    quickRounds: 4,
+    fullRounds: 7,
   },
 ];
 
 export const PLAYER_AVATAR_EMOJIS = [
-  "🦊", "🐼", "🐙", "🐸", "🦁", "🐨", "🐯", "🐧",
-  "🦄", "🐝", "🦋", "🐢", "🦉", "🐳", "🦩", "🦖",
-  "🍕", "🌮", "🍩", "🍉", "☕", "🍿", "🎸", "🎲",
+  "fox", "cat", "bear", "bunny", "sunny", "blush",
+  "star", "wink", "dino", "owl", "cool", "alien",
 ];
 
 export const PLAYER_COLORS = [
-  "#D64226", // Coral
-  "#1958E6", // Cobalt
-  "#147A5E", // Forest Teal
-  "#C47506", // Marigold
-  "#B5336A", // Berry
-  "#35688F", // Slate Blue
-  "#8A5226", // Cinnamon
-  "#4A6E2A", // Olive
-  "#6C45A8", // Plum
-  "#1D7480", // Lagoon
-  "#B84343", // Brick
-  "#2F509E", // Indigo
-  "#9E6A10", // Ochre
-  "#297A4B", // Pine
-  "#A13B7B", // Orchid
-  "#4B5568", // Charcoal Blue
+  "#EC4880", // Blush Rose
+  "#7C3AED", // Electric Purple
+  "#10B981", // Mint
+  "#2563EB", // Vibrant Blue
+  "#F97316", // Peach Coral
+  "#14B8A6", // Turquoise
+  "#F59E0B", // Sunshine
+  "#A855F7", // Lavender
+  "#EF4444", // Berry Red
+  "#0EA5E9", // Sky
+  "#6366F1", // Indigo
+  "#059669", // Emerald
+  "#DB2777", // Magenta
+  "#D97706", // Amber
+  "#8B5CF6", // Violet
+  "#0D9488", // Teal
 ];
 
 export interface Player {
@@ -127,17 +145,27 @@ export interface Player {
   color: string;
 }
 
+/**
+ * Perspective-safe question model:
+ * - hot_seat: selfPrompt (to host), guessPrompt (to guessers, {player}, {partner}, {partner_pos}),
+ *   revealPrompt (neutral third-person, zero "you"/"I").
+ * - mind_reader: selfPrompt (Step 1), targetPrompt (Step 2, {target}), revealPrompt (neutral).
+ * - most_likely_to / this_or_that: prompt (identical for every player & reveal).
+ * All option strings must be short, vivid, and 100% pronoun-free.
+ */
 export interface GameQuestion {
   id: string;
-  mode: GameMode;
+  mode: PlayableCardMode;
   audiences: Audience[];
-  /** Shown to guessers/voters; may contain {player} for hot_seat */
   prompt: string;
-  /** Shown to the Hot Seat player themselves */
   selfPrompt?: string;
-  /** 4 options for hot_seat/mind_reader, 2 options for this_or_that, omitted for most_likely_to */
+  guessPrompt?: string;
+  targetPrompt?: string;
+  revealPrompt?: string;
   options?: [string, string, string, string] | [string, string];
   spiceTag: string;
+  /** True only when the question uses {partner} / {partner_pos} in 2-player Couples */
+  partnerScoped?: boolean;
 }
 
 export type SessionPhase =
@@ -192,6 +220,7 @@ export interface HotSeatRoundResult {
   kind: "hot_seat";
   roundIndex: number;
   question: GameQuestion;
+  displayPrompt: string;
   hotSeatPlayerId: string;
   secretOptionIndex: number;
   guesses: Array<{
@@ -202,6 +231,7 @@ export interface HotSeatRoundResult {
     pointsEarned: number;
   }>;
   hotSeatPointsEarned: number;
+  isBonusRound: boolean;
   commentary: string;
   isMysteryWildcard: boolean;
   isAllCorrect: boolean;
@@ -211,6 +241,7 @@ export interface MostLikelyRoundResult {
   kind: "most_likely_to";
   roundIndex: number;
   question: GameQuestion;
+  displayPrompt: string;
   tally: Array<{
     playerId: string;
     votes: number;
@@ -222,6 +253,7 @@ export interface MostLikelyRoundResult {
   isTie: boolean;
   isTotalChaos: boolean;
   isUnanimous: boolean;
+  isBonusRound: boolean;
   scoreDeltas: Record<string, number>;
   commentary: string;
 }
@@ -230,6 +262,7 @@ export interface MindReaderRoundResult {
   kind: "mind_reader";
   roundIndex: number;
   question: GameQuestion;
+  displayPrompt: string;
   entries: Array<{
     playerId: string;
     ownOptionIndex: number;
@@ -241,6 +274,7 @@ export interface MindReaderRoundResult {
     pointsEarned: number;
   }>;
   targetBonuses: Record<string, number>;
+  isBonusRound: boolean;
   commentary: string;
 }
 
@@ -257,6 +291,7 @@ export interface BlitzRoundResult {
   prompts: BlitzPromptBreakdown[];
   speedBonuses: Record<string, number>;
   matchBonuses: Record<string, number>;
+  isBonusRound: boolean;
   commentary: string;
 }
 
@@ -296,6 +331,18 @@ export interface LeaderboardEntry {
   stats: PlayerStats;
 }
 
+export interface SurprisingMoment {
+  badge: string;
+  headline: string;
+  detail: string;
+}
+
+export interface SessionSummaryMetrics {
+  label: string;
+  value: string;
+  sublabel: string;
+}
+
 export interface PairwiseCompatibility {
   playerAId: string;
   playerBId: string;
@@ -325,8 +372,10 @@ export interface GameSessionState {
   id: string;
   audience: Audience;
   mode: GameMode;
+  gameLength: GameLength;
   players: Player[];
   questions: GameQuestion[];
+  reserveQuestions: GameQuestion[];
   exhaustedReshuffle: boolean;
   roundIndex: number;
   totalRounds: number;
@@ -339,5 +388,6 @@ export interface GameSessionState {
   stats: Record<string, PlayerStats>;
   roundHistory: RoundResult[];
   lastResult: RoundResult | null;
+  usedCommentaries: string[];
   createdAt: number;
 }

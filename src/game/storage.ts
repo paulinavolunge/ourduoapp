@@ -1,9 +1,9 @@
 import { bucketKey } from "@/game/deck";
 import {
   AUDIENCE_LIMITS,
-  PLAYER_AVATAR_EMOJIS,
   PLAYER_COLORS,
   type Audience,
+  type GameLength,
   type GameMode,
   type GameSessionState,
   type Player,
@@ -20,6 +20,7 @@ const KEYS = {
 export interface GamePrefs {
   lastAudience: Audience;
   lastMode: GameMode;
+  lastLength: GameLength;
 }
 
 export interface HistoryStats {
@@ -62,11 +63,10 @@ function writeJson(key: string, value: unknown): void {
 
 export function createDefaultPlayers(audience: Audience): Player[] {
   const meta = AUDIENCE_LIMITS[audience];
-  const emojiOffset = audience === "couples" ? 0 : audience === "friends" ? 2 : 6;
   return meta.defaultNames.map((name, idx) => ({
     id: `${audience}-p-${idx + 1}`,
     name,
-    emoji: PLAYER_AVATAR_EMOJIS[(idx + emojiOffset) % PLAYER_AVATAR_EMOJIS.length],
+    emoji: meta.defaultAvatars[idx % meta.defaultAvatars.length],
     color: PLAYER_COLORS[(idx + (audience === "friends" ? 1 : audience === "family" ? 2 : 0)) % PLAYER_COLORS.length],
   }));
 }
@@ -74,7 +74,14 @@ export function createDefaultPlayers(audience: Audience): Player[] {
 export function loadPrefs(): GamePrefs {
   const raw = readJson<Partial<GamePrefs>>(KEYS.prefs, {});
   const validAudiences: Audience[] = ["couples", "friends", "family"];
-  const validModes: GameMode[] = ["hot_seat", "most_likely_to", "mind_reader", "this_or_that"];
+  const validModes: GameMode[] = [
+    "hot_seat",
+    "most_likely_to",
+    "mind_reader",
+    "this_or_that",
+    "party_mix",
+  ];
+  const validLengths: GameLength[] = ["quick", "full"];
   return {
     lastAudience: validAudiences.includes(raw.lastAudience as Audience)
       ? (raw.lastAudience as Audience)
@@ -82,6 +89,9 @@ export function loadPrefs(): GamePrefs {
     lastMode: validModes.includes(raw.lastMode as GameMode)
       ? (raw.lastMode as GameMode)
       : "hot_seat",
+    lastLength: validLengths.includes(raw.lastLength as GameLength)
+      ? (raw.lastLength as GameLength)
+      : "quick",
   };
 }
 
@@ -101,7 +111,10 @@ export function loadRoster(audience: Audience): Player[] {
     .map((p, idx) => ({
       id: typeof p.id === "string" && p.id ? p.id : `${audience}-p-${idx + 1}`,
       name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 18) : `Player ${idx + 1}`,
-      emoji: typeof p.emoji === "string" && p.emoji ? p.emoji : PLAYER_AVATAR_EMOJIS[idx % PLAYER_AVATAR_EMOJIS.length],
+      emoji:
+        typeof p.emoji === "string" && p.emoji
+          ? p.emoji
+          : limits.defaultAvatars[idx % limits.defaultAvatars.length],
       color: typeof p.color === "string" && p.color ? p.color : PLAYER_COLORS[idx % PLAYER_COLORS.length],
     }));
   return clean.length >= limits.min ? clean : createDefaultPlayers(audience);
@@ -116,8 +129,7 @@ export function saveRoster(audience: Audience, players: Player[]): void {
 
 export function loadSeenQuestionIds(audience: Audience, mode: GameMode): string[] {
   const all = readJson<Record<string, string[]>>(KEYS.seen, {});
-  const key = bucketKey(audience, mode);
-  const list = all[key];
+  const list = all[bucketKey(audience, mode)];
   return Array.isArray(list) ? list : [];
 }
 
@@ -147,14 +159,27 @@ export function saveActiveSession(session: GameSessionState | null): void {
  */
 export function loadActiveSession(): GameSessionState | null {
   const raw = readJson<GameSessionState | null>(KEYS.activeSession, null);
-  if (!raw || !Array.isArray(raw.players) || raw.players.length < 2 || !Array.isArray(raw.questions) || raw.questions.length === 0) {
+  if (
+    !raw ||
+    !Array.isArray(raw.players) ||
+    raw.players.length < 2 ||
+    !Array.isArray(raw.questions) ||
+    raw.questions.length === 0
+  ) {
     return null;
   }
   if (raw.phase === "FINAL_RESULTS") {
     return null;
   }
+  // Ignore incompatible older schema sessions missing new prompt/reserve fields
+  if (typeof raw.roundIndex !== "number" || !raw.questions[0]?.id) {
+    return null;
+  }
   return {
     ...raw,
+    gameLength: raw.gameLength === "full" ? "full" : "quick",
+    reserveQuestions: Array.isArray(raw.reserveQuestions) ? raw.reserveQuestions : [],
+    usedCommentaries: Array.isArray(raw.usedCommentaries) ? raw.usedCommentaries : [],
     phase: raw.phase === "ACTIVE_TURN" ? "HANDOFF" : raw.phase,
     turnToken: typeof raw.turnToken === "number" ? raw.turnToken + 1 : 1,
   };

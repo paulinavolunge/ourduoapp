@@ -1,32 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import confetti from "canvas-confetti";
-import {
-  ArrowRight,
-  Check,
-  Eye,
-  Home,
-  Sparkles,
-  Trophy,
-  X,
-} from "lucide-react";
+import { ArrowRight, Check, Home, Sparkles, Trophy, X } from "lucide-react";
+import { APP_BRAND } from "@/config/brand";
 import type {
   Audience,
-  GameMode,
+  PlayableCardMode,
   Player,
   RoundResult,
 } from "@/game/types";
+import {
+  ExpressiveAvatar,
+  getAvatarEmojiFallback,
+} from "@/components/game/illustrations";
 import { SoundToggleButton } from "@/components/game/SoundToggleButton";
+import { haptics } from "@/platform/haptics";
 import { sound } from "@/lib/sound";
 import { cn } from "@/lib/utils";
 
 interface RoundRevealViewProps {
   audience: Audience;
-  mode: GameMode;
+  cardMode: PlayableCardMode;
   players: Player[];
   phase: "ROUND_READY" | "ROUND_REVEAL";
   roundIndex: number;
   totalRounds: number;
+  isBonusRound: boolean;
   turnToken: number;
   result: RoundResult | null;
   muted: boolean;
@@ -36,32 +35,45 @@ interface RoundRevealViewProps {
   onExit: () => void;
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
 function fireConfetti(audience: Audience) {
+  if (prefersReducedMotion()) return;
   const palettes: Record<Audience, string[]> = {
-    couples: ["#D64226", "#F4A261", "#FFD6C4", "#161925"],
-    friends: ["#1958E6", "#E08A0A", "#93C5FD", "#161925"],
-    family: ["#147A5E", "#E08A0A", "#A7F3D0", "#D64226"],
+    couples: ["#FF8B73", "#EC4880", "#C084FC", "#FDE047"],
+    friends: ["#7C3AED", "#2563EB", "#38BDF8", "#FDE047"],
+    family: ["#10B981", "#14B8A6", "#FDE047", "#FB7185"],
   };
   try {
     void confetti({
-      particleCount: 85,
-      spread: 68,
-      origin: { y: 0.58 },
+      particleCount: 80,
+      spread: 70,
+      origin: { y: 0.56 },
       colors: palettes[audience],
       disableForReducedMotion: true,
     });
   } catch {
-    // ignore in non-canvas environments
+    // ignore in environments without canvas
   }
 }
 
 export function RoundRevealView({
   audience,
-  mode,
+  cardMode,
   players,
   phase,
   roundIndex,
   totalRounds,
+  isBonusRound,
   turnToken,
   result,
   muted,
@@ -70,8 +82,9 @@ export function RoundRevealView({
   onAdvance,
   onExit,
 }: RoundRevealViewProps) {
-  const [countdown, setCountdown] = useState<number | null>(null);
+  const [pulseStep, setPulseStep] = useState(3);
   const timersRef = useRef<number[]>([]);
+  const revealedRef = useRef(false);
 
   const clearTimers = () => {
     for (const id of timersRef.current) {
@@ -80,11 +93,45 @@ export function RoundRevealView({
     timersRef.current = [];
   };
 
+  // Auto-run brief skippable suspense countdown when ROUND_READY arrives
   useEffect(() => {
+    if (phase !== "ROUND_READY") return;
     clearTimers();
-    setCountdown(null);
+    revealedRef.current = false;
+
+    if (prefersReducedMotion()) {
+      timersRef.current = [
+        window.setTimeout(() => {
+          if (!revealedRef.current) {
+            revealedRef.current = true;
+            onReveal(turnToken);
+          }
+        }, 80),
+      ];
+      return clearTimers;
+    }
+
+    setPulseStep(3);
+    sound.drumroll();
+    timersRef.current = [
+      window.setTimeout(() => {
+        sound.tick(false);
+        setPulseStep(2);
+      }, 310),
+      window.setTimeout(() => {
+        sound.tick(true);
+        setPulseStep(1);
+      }, 620),
+      window.setTimeout(() => {
+        if (!revealedRef.current) {
+          revealedRef.current = true;
+          onReveal(turnToken);
+        }
+      }, 950),
+    ];
+
     return clearTimers;
-  }, [turnToken]);
+  }, [phase, turnToken, onReveal]);
 
   useEffect(() => {
     if (phase !== "ROUND_REVEAL" || !result) return;
@@ -96,119 +143,62 @@ export function RoundRevealView({
     } else if (result.kind === "mind_reader") {
       isCelebration = result.entries.some((e) => e.correct);
     } else if (result.kind === "this_or_that") {
-      isCelebration = result.prompts.some((p) => p.optionAVoters.length >= 2 || p.optionBVoters.length >= 2);
+      isCelebration = result.prompts.some(
+        (p) => p.optionAVoters.length >= 2 || p.optionBVoters.length >= 2
+      );
     }
 
     sound.reveal(isCelebration);
     if (isCelebration) {
+      haptics.reveal();
       fireConfetti(audience);
+    } else {
+      haptics.playfulMiss();
     }
   }, [phase, result, audience]);
 
-  const startCountdownReveal = () => {
-    if (countdown !== null) return;
+  const skipSuspenseNow = () => {
+    if (revealedRef.current) return;
+    revealedRef.current = true;
     clearTimers();
-    sound.drumroll();
-    setCountdown(3);
-    timersRef.current = [
-      window.setTimeout(() => {
-        sound.tick(false);
-        setCountdown(2);
-      }, 360),
-      window.setTimeout(() => {
-        sound.tick(true);
-        setCountdown(1);
-      }, 720),
-      window.setTimeout(() => {
-        setCountdown(null);
-        onReveal(turnToken);
-      }, 1080),
-    ];
+    onReveal(turnToken);
   };
 
   const getPlayer = (id: string) => players.find((p) => p.id === id);
   const isFinalRound =
-    mode === "this_or_that" || roundIndex + 1 >= totalRounds;
+    cardMode === "this_or_that" || roundIndex + 1 >= totalRounds;
 
-  // ROUND_READY suspense gate
+  // Brief auto-running suspense gate (tap anywhere to reveal instantly)
   if (phase === "ROUND_READY") {
     return (
       <div
         data-audience={audience}
-        className="min-h-[100dvh] bg-curtain text-curtain-foreground safe-top safe-bottom flex flex-col"
+        onClick={skipSuspenseNow}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") skipSuspenseNow();
+        }}
+        className="min-h-[100dvh] aud-curtain safe-top safe-bottom flex flex-col cursor-pointer"
       >
-        <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 py-3">
-          <header className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onExit}
-              aria-label="Back to home"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border-2 border-white/20 bg-white/10 text-curtain-foreground hover:bg-white/20"
-            >
-              <Home className="h-4 w-4" />
-            </button>
-            <span className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold">
-              {mode === "this_or_that"
-                ? "All sprints locked!"
-                : `Round ${roundIndex + 1} of ${totalRounds} · All locked!`}
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 text-center">
+          <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-yellow-300 mb-5">
+            {isBonusRound ? "2× Finale Reveal" : "Everyone look!"}
+          </p>
+          <motion.div
+            key={pulseStep}
+            initial={{ scale: 0.55, opacity: 0 }}
+            animate={{ scale: 1.08, opacity: 1 }}
+            transition={{ type: "spring", stiffness: 320, damping: 16 }}
+            className="flex h-36 w-36 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 via-amber-300 to-amber-500 text-[#22152E] shadow-2xl"
+          >
+            <span className="font-display text-7xl font-bold leading-none">
+              {pulseStep}
             </span>
-            <SoundToggleButton muted={muted} onToggle={onToggleMute} variant="dark" />
-          </header>
-
-          <main className="flex flex-1 flex-col items-center justify-center text-center">
-            {countdown !== null ? (
-              <motion.div
-                key={countdown}
-                initial={{ scale: 0.45, opacity: 0 }}
-                animate={{ scale: 1.1, opacity: 1 }}
-                transition={{ type: "spring", stiffness: 320, damping: 16 }}
-                className="flex h-36 w-36 items-center justify-center rounded-full bg-marigold text-marigold-foreground shadow-2xl"
-              >
-                <span className="font-display text-7xl font-extrabold leading-none">
-                  {countdown}
-                </span>
-              </motion.div>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="max-w-xs"
-              >
-                <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-marigold text-marigold-foreground shadow-lg">
-                  <Sparkles className="h-10 w-10" />
-                </div>
-                <h1 className="font-display text-4xl font-extrabold tracking-tight leading-[1.06] mb-3">
-                  Everyone look at the screen!
-                </h1>
-                <p className="text-sm font-medium text-curtain-foreground/75">
-                  Every secret answer is sealed. Gather around and brace yourselves for the reveal.
-                </p>
-              </motion.div>
-            )}
-          </main>
-
-          <footer className="pb-2 space-y-2">
-            <button
-              type="button"
-              id="reveal-round-btn"
-              disabled={countdown !== null}
-              onClick={startCountdownReveal}
-              className="flex h-16 w-full items-center justify-center gap-2 rounded-2xl bg-marigold text-marigold-foreground btn-tactile-dark font-display text-xl font-extrabold disabled:opacity-60"
-            >
-              <Eye className="h-5 w-5" />
-              {countdown !== null ? "Revealing..." : "3… 2… 1… Reveal!"}
-            </button>
-            {countdown === null && (
-              <button
-                type="button"
-                id="reveal-instant-btn"
-                onClick={() => onReveal(turnToken)}
-                className="w-full py-2 text-xs font-bold text-curtain-foreground/65 hover:text-curtain-foreground"
-              >
-                Skip countdown &amp; reveal now
-              </button>
-            )}
-          </footer>
+          </motion.div>
+          <p className="mt-6 text-xs font-bold text-white/60">
+            Tap anywhere to skip countdown
+          </p>
         </div>
       </div>
     );
@@ -219,122 +209,162 @@ export function RoundRevealView({
   return (
     <div
       data-audience={audience}
-      className="min-h-[100dvh] bg-paper text-foreground safe-top flex flex-col"
+      className="min-h-[100dvh] aud-surface safe-top flex flex-col"
     >
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-28">
-        <header className="flex items-center justify-between pt-2 pb-4">
+        <header className="flex items-center justify-between pt-2 pb-4 gap-2">
           <button
             type="button"
             onClick={onExit}
             aria-label="Back to home"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border-2 border-border bg-card text-foreground hover:bg-secondary"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl soft-pill-btn"
           >
             <Home className="h-4 w-4" />
           </button>
-          <span className="rounded-full aud-tint-bg px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider">
-            {mode === "this_or_that"
-              ? "Grand Blitz Reveal"
-              : `Round ${roundIndex + 1} of ${totalRounds} Reveal`}
+
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider shadow-sm",
+              result.isBonusRound ? "aud-accent-pill" : "bg-white/85 aud-ink-dark"
+            )}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {result.kind === "this_or_that"
+              ? "Blitz Reveal"
+              : result.isBonusRound
+              ? "2× Finale Reveal"
+              : `Round ${roundIndex + 1} Reveal`}
           </span>
+
           <SoundToggleButton muted={muted} onToggle={onToggleMute} />
         </header>
 
         {/* HOT SEAT REVEAL */}
-        {result.kind === "hot_seat" && (() => {
-          const host = getPlayer(result.hotSeatPlayerId);
-          const options = result.question.options ?? [];
-          const secretText = options[result.secretOptionIndex];
-          return (
-            <motion.main
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="flex flex-col gap-3.5"
-            >
-              <div className="rounded-3xl bg-curtain text-curtain-foreground p-5 border-2 border-foreground shadow-[0_4px_0_hsl(228_30%_6%)]">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-marigold mb-1.5">
-                  {host?.emoji} {host?.name}&apos;s Secret Answer
-                </p>
-                <p className="text-xs font-medium text-curtain-foreground/75 mb-3 leading-snug">
-                  {result.question.prompt.replaceAll("{player}", host?.name ?? "them")}
-                </p>
+        {result.kind === "hot_seat" &&
+          (() => {
+            const host = getPlayer(result.hotSeatPlayerId);
+            const options = result.question.options ?? [];
+            const secretText = options[result.secretOptionIndex] ?? "";
+            return (
+              <motion.main
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col gap-3.5"
+              >
+                <div className="rounded-[2rem] aud-curtain p-5 shadow-xl border border-white/15">
+                  <div className="flex items-center gap-3 mb-3">
+                    <ExpressiveAvatar
+                      avatar={host?.emoji ?? "fox"}
+                      size={48}
+                      reaction={result.isMysteryWildcard ? "crowned" : result.isAllCorrect ? "shocked" : "excited"}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-extrabold uppercase tracking-wider text-yellow-300">
+                        {host?.name}&apos;s Secret Pick
+                      </p>
+                      <p className="text-xs font-bold text-white/85 leading-snug">
+                        {result.displayPrompt}
+                      </p>
+                    </div>
+                  </div>
+
+                  <motion.div
+                    initial={{ scale: 0.9, y: 8 }}
+                    animate={{ scale: 1, y: 0 }}
+                    transition={{ type: "spring", stiffness: 260, damping: 18 }}
+                    className="rounded-2xl bg-gradient-to-br from-yellow-300 to-amber-400 text-[#22152E] px-4 py-3.5 shadow-md"
+                  >
+                    <p className="font-display text-xl font-bold leading-snug">
+                      &ldquo;{secretText}&rdquo;
+                    </p>
+                  </motion.div>
+
+                  {result.hotSeatPointsEarned > 0 && (
+                    <motion.p
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.25 }}
+                      className="mt-2.5 text-xs font-extrabold text-yellow-200"
+                    >
+                      +{result.hotSeatPointsEarned} pts for {host?.name}
+                      {result.isMysteryWildcard ? " · Mystery bonus!" : ""}
+                    </motion.p>
+                  )}
+                </div>
+
+                {/* Witty commentary */}
                 <motion.div
-                  initial={{ scale: 0.9, rotateX: 35 }}
-                  animate={{ scale: 1, rotateX: 0 }}
-                  transition={{ type: "spring", stiffness: 240, damping: 18, delay: 0.1 }}
-                  className="rounded-2xl bg-marigold text-marigold-foreground px-4 py-3.5"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.14 }}
+                  className="soft-card-active rounded-2xl px-4 py-3 text-center"
                 >
-                  <p className="font-display text-xl font-extrabold leading-tight">
-                    &ldquo;{secretText}&rdquo;
+                  <p className="font-display text-base font-bold aud-ink-dark leading-snug">
+                    {result.commentary}
                   </p>
                 </motion.div>
-                {result.hotSeatPointsEarned > 0 && (
-                  <p className="mt-2.5 text-xs font-extrabold text-marigold">
-                    {host?.name} earned +{result.hotSeatPointsEarned} pts
-                    {result.isMysteryWildcard ? " (Mystery Wildcard!)" : ""}
+
+                {/* Full untruncated guesser cards */}
+                <div className="soft-card rounded-[2rem] p-4 space-y-2.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider opacity-60 px-1">
+                    Predictions
                   </p>
-                )}
-              </div>
-
-              <div className="rounded-2xl border-2 aud-soft-border aud-tint-bg px-4 py-3">
-                <p className="text-sm font-extrabold leading-snug">{result.commentary}</p>
-              </div>
-
-              <div className="card-tactile rounded-3xl p-4 space-y-2.5">
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                  Who read {host?.name}&apos;s mind?
-                </h2>
-                {result.guesses.map((g, idx) => {
-                  const gp = getPlayer(g.playerId);
-                  return (
-                    <motion.div
-                      key={g.playerId}
-                      initial={{ opacity: 0, x: -12 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: 0.15 + idx * 0.08 }}
-                      className={cn(
-                        "flex items-center gap-3 rounded-2xl border-2 p-3",
-                        g.correct
-                          ? "border-success bg-success-light"
-                          : "border-border bg-background"
-                      )}
-                    >
-                      <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg text-white"
-                        style={{ backgroundColor: gp?.color }}
-                      >
-                        {gp?.emoji}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-extrabold truncate">{gp?.name}</p>
-                        <p className="text-xs font-semibold text-foreground/75 truncate">
-                          Guessed: {options[g.optionIndex]}
-                        </p>
-                      </div>
-                      <span
+                  {result.guesses.map((g, idx) => {
+                    const gp = getPlayer(g.playerId);
+                    return (
+                      <motion.div
+                        key={g.playerId}
+                        initial={{ opacity: 0, x: -12 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.18 + idx * 0.08 }}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-extrabold shrink-0",
+                          "flex items-start gap-3 rounded-2xl p-3 border-2",
                           g.correct
-                            ? "bg-success text-success-foreground"
-                            : "bg-secondary text-muted-foreground"
+                            ? "border-emerald-400 bg-emerald-50"
+                            : "border-black/5 bg-white/80"
                         )}
                       >
-                        {g.correct ? (
-                          <>
-                            <Check className="h-3 w-3" />+{g.pointsEarned}
-                          </>
-                        ) : (
-                          <>
-                            <X className="h-3 w-3" />0
-                          </>
-                        )}
-                      </span>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </motion.main>
-          );
-        })()}
+                        <ExpressiveAvatar
+                          avatar={gp?.emoji ?? "cat"}
+                          size={40}
+                          reaction={g.correct ? "excited" : "shocked"}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-extrabold aud-ink-dark">
+                              {gp?.name}
+                            </p>
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-extrabold shrink-0",
+                                g.correct
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-black/10 aud-ink-dark/70"
+                              )}
+                            >
+                              {g.correct ? (
+                                <>
+                                  <Check className="h-3 w-3" />+{g.pointsEarned}
+                                </>
+                              ) : (
+                                <>
+                                  <X className="h-3 w-3" />0
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          {/* ZERO truncation so the full answer is always readable */}
+                          <p className="mt-1 text-xs font-bold aud-ink-dark/80 leading-snug break-words">
+                            {options[g.optionIndex]}
+                          </p>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </motion.main>
+            );
+          })()}
 
         {/* MOST LIKELY TO REVEAL */}
         {result.kind === "most_likely_to" && (
@@ -343,31 +373,28 @@ export function RoundRevealView({
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-col gap-3.5"
           >
-            <div className="card-tactile rounded-3xl p-5">
-              <span className="rounded-full aud-tint-bg px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider">
+            <div className="soft-card rounded-[2rem] p-5">
+              <span className="inline-block rounded-full aud-tint-bg px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider mb-2">
                 {result.isTotalChaos
-                  ? "Courtroom Anarchy"
+                  ? "Total Split"
                   : result.isUnanimous
-                  ? "Unanimous Verdict"
+                  ? "Unanimous!"
                   : result.isTie
-                  ? "Deadlock Tie"
-                  : "Majority Verdict"}
+                  ? "Tied Verdict"
+                  : "Group Verdict"}
               </span>
-              <h1 className="font-display text-xl font-extrabold leading-snug mt-2.5">
-                {result.question.prompt}
+              <h1 className="font-display text-xl font-bold leading-snug aud-ink-dark">
+                {result.displayPrompt}
               </h1>
             </div>
 
-            <div className="rounded-2xl border-2 border-marigold bg-marigold-light px-4 py-3">
-              <p className="text-sm font-extrabold leading-snug text-foreground">
+            <div className="soft-card-active rounded-2xl px-4 py-3 text-center">
+              <p className="font-display text-base font-bold aud-ink-dark leading-snug">
                 {result.commentary}
               </p>
             </div>
 
-            <div className="card-tactile rounded-3xl p-4 space-y-3">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                Vote Breakdown
-              </h2>
+            <div className="soft-card rounded-[2rem] p-4 space-y-3">
               {result.tally.map((entry, idx) => {
                 const candidate = getPlayer(entry.playerId);
                 const pct =
@@ -377,41 +404,39 @@ export function RoundRevealView({
                 return (
                   <div key={entry.playerId} className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm text-white"
-                          style={{ backgroundColor: candidate?.color }}
-                        >
-                          {candidate?.emoji}
-                        </span>
-                        <span className="truncate text-sm font-extrabold">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ExpressiveAvatar
+                          avatar={candidate?.emoji ?? "fox"}
+                          size={34}
+                          reaction={entry.isWinner ? "crowned" : entry.votes > 0 ? "shocked" : "idle"}
+                        />
+                        <span className="text-sm font-extrabold aud-ink-dark break-words">
                           {candidate?.name}
                         </span>
                         {entry.isWinner && (
-                          <span className="rounded-md bg-marigold px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-marigold-foreground shrink-0">
-                            {result.isTie ? "Tied" : "Winner"}
+                          <span className="rounded-full aud-accent-pill px-2 py-0.5 text-[10px] font-extrabold shrink-0">
+                            {result.isTie ? "Tied" : "Most Votes"}
                           </span>
                         )}
                       </div>
-                      <span className="text-xs font-extrabold text-foreground shrink-0">
+                      <span className="text-xs font-extrabold aud-ink-dark shrink-0">
                         {entry.votes} {entry.votes === 1 ? "vote" : "votes"}
                       </span>
                     </div>
 
-                    <div className="h-3.5 w-full overflow-hidden rounded-full bg-secondary border border-border">
+                    <div className="h-3.5 w-full overflow-hidden rounded-full bg-black/5">
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${pct}%` }}
-                        transition={{
-                          duration: 0.45,
-                          delay: 0.1 + idx * 0.08,
-                          ease: "easeOut",
-                        }}
+                        transition={{ duration: 0.45, delay: 0.1 + idx * 0.08 }}
                         className="h-full rounded-full"
                         style={{
+                          backgroundImage: entry.isWinner
+                            ? "var(--aud-gradient)"
+                            : undefined,
                           backgroundColor: entry.isWinner
-                            ? candidate?.color ?? "hsl(var(--aud-ink))"
-                            : "hsl(228 14% 62%)",
+                            ? undefined
+                            : "rgba(42, 23, 59, 0.28)",
                         }}
                       />
                     </div>
@@ -425,14 +450,14 @@ export function RoundRevealView({
                             <span
                               key={vid}
                               className={cn(
-                                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border",
+                                "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
                                 delta > 0
-                                  ? "border-success/40 bg-success-light text-foreground"
-                                  : "border-border bg-background text-muted-foreground"
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-black/5 aud-ink-dark/75"
                               )}
                             >
-                              {vp?.emoji} {vp?.name}
-                              {delta > 0 && <strong className="text-success">+{delta}</strong>}
+                              {getAvatarEmojiFallback(vp?.emoji)} {vp?.name}
+                              {delta > 0 && <strong>+{delta}</strong>}
                             </span>
                           );
                         })}
@@ -446,158 +471,173 @@ export function RoundRevealView({
         )}
 
         {/* MIND READER REVEAL */}
-        {result.kind === "mind_reader" && (() => {
-          const options = result.question.options ?? [];
-          return (
-            <motion.main
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="flex flex-col gap-3.5"
-            >
-              <div className="card-tactile rounded-3xl p-5">
-                <h1 className="font-display text-lg font-extrabold leading-snug">
-                  {result.question.prompt}
-                </h1>
-              </div>
+        {result.kind === "mind_reader" &&
+          (() => {
+            const options = result.question.options ?? [];
+            return (
+              <motion.main
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col gap-3.5"
+              >
+                <div className="soft-card rounded-[2rem] p-5">
+                  <h1 className="font-display text-xl font-bold leading-snug aud-ink-dark">
+                    {result.displayPrompt}
+                  </h1>
+                </div>
 
-              <div className="rounded-2xl border-2 aud-soft-border aud-tint-bg px-4 py-3">
-                <p className="text-sm font-extrabold leading-snug">{result.commentary}</p>
-              </div>
+                <div className="soft-card-active rounded-2xl px-4 py-3 text-center">
+                  <p className="font-display text-base font-bold aud-ink-dark leading-snug">
+                    {result.commentary}
+                  </p>
+                </div>
 
-              <div className="space-y-2.5">
-                {result.entries.map((entry, idx) => {
-                  const predictor = getPlayer(entry.playerId);
-                  const target = getPlayer(entry.targetPlayerId);
-                  return (
-                    <motion.div
-                      key={entry.playerId}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.12 + idx * 0.1 }}
-                      className={cn(
-                        "rounded-3xl border-2 p-4 shadow-[0_3px_0_hsl(32_22%_83%)]",
-                        entry.twinTelepathy
-                          ? "border-success bg-success-light"
-                          : entry.correct
-                          ? "aud-border bg-card"
-                          : "border-border bg-card"
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <p className="text-xs font-extrabold truncate">
-                          {predictor?.emoji} {predictor?.name} → {target?.emoji}{" "}
-                          {target?.name}
-                        </p>
-                        <span
-                          className={cn(
-                            "rounded-full px-2.5 py-0.5 text-xs font-extrabold shrink-0",
-                            entry.twinTelepathy
-                              ? "bg-success text-success-foreground"
+                <div className="space-y-2.5">
+                  {result.entries.map((entry, idx) => {
+                    const predictor = getPlayer(entry.playerId);
+                    const target = getPlayer(entry.targetPlayerId);
+                    return (
+                      <motion.div
+                        key={entry.playerId}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.1 + idx * 0.08 }}
+                        className={cn(
+                          "rounded-3xl p-4 border-2",
+                          entry.twinTelepathy
+                            ? "border-emerald-400 bg-emerald-50"
+                            : "soft-card"
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ExpressiveAvatar
+                              avatar={predictor?.emoji ?? "fox"}
+                              size={32}
+                              reaction={entry.correct ? "excited" : "shocked"}
+                            />
+                            <p className="text-xs font-extrabold aud-ink-dark leading-tight">
+                              {predictor?.name} → {target?.name}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              "rounded-full px-2.5 py-0.5 text-xs font-extrabold shrink-0",
+                              entry.twinTelepathy
+                                ? "bg-emerald-600 text-white"
+                                : entry.correct
+                                ? "aud-gradient-bg"
+                                : "bg-black/10 aud-ink-dark/70"
+                            )}
+                          >
+                            {entry.twinTelepathy
+                              ? `TWIN +${entry.pointsEarned}`
                               : entry.correct
-                              ? "aud-bg"
-                              : "bg-secondary text-muted-foreground"
-                          )}
-                        >
-                          {entry.twinTelepathy
-                            ? `TWIN +${entry.pointsEarned}`
-                            : entry.correct
-                            ? `HIT +${entry.pointsEarned}`
-                            : "Missed"}
-                        </span>
-                      </div>
-                      <p className="text-xs font-semibold text-foreground/80">
-                        Predicted: <strong>{options[entry.predictedOptionIndex]}</strong>
-                      </p>
-                      <p className="text-xs font-semibold text-foreground/80 mt-0.5">
-                        {target?.name} actually picked:{" "}
-                        <strong>{options[entry.targetActualOptionIndex]}</strong>
-                      </p>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </motion.main>
-          );
-        })()}
+                              ? `+${entry.pointsEarned}`
+                              : "Missed"}
+                          </span>
+                        </div>
+
+                        <p className="text-xs font-bold aud-ink-dark/80 leading-snug">
+                          Guessed: <span className="aud-ink-dark font-extrabold">{options[entry.predictedOptionIndex]}</span>
+                        </p>
+                        <p className="text-xs font-bold aud-ink-dark/80 mt-1 leading-snug">
+                          {target?.name} picked:{" "}
+                          <span className="aud-ink-dark font-extrabold">{options[entry.targetActualOptionIndex]}</span>
+                        </p>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </motion.main>
+            );
+          })()}
 
         {/* THIS OR THAT BLITZ REVEAL */}
         {result.kind === "this_or_that" && (
           <motion.main
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col gap-3.5"
+            className="flex flex-col gap-3"
           >
-            <div className="rounded-2xl border-2 aud-soft-border aud-tint-bg px-4 py-3">
-              <p className="text-sm font-extrabold leading-snug">{result.commentary}</p>
+            <div className="soft-card-active rounded-2xl px-4 py-3 text-center">
+              <p className="font-display text-base font-bold aud-ink-dark leading-snug">
+                {result.commentary}
+              </p>
             </div>
 
-            <div className="space-y-2.5">
-              {result.prompts.map((item, idx) => {
-                const aCount = item.optionAVoters.length;
-                const bCount = item.optionBVoters.length;
-                const total = Math.max(1, aCount + bCount);
-                const aPct = Math.round((aCount / total) * 100);
-                return (
-                  <motion.div
-                    key={item.question.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: idx * 0.05 }}
-                    className="card-tactile-flat rounded-2xl p-3.5"
-                  >
-                    <p className="text-xs font-extrabold text-foreground mb-2">
-                      {idx + 1}. {item.question.prompt}
-                    </p>
-                    <div className="flex justify-between text-[11px] font-bold mb-1 gap-2">
-                      <span className="truncate aud-text-deep">
-                        {item.question.options?.[0]} ({aCount})
-                      </span>
-                      <span className="truncate text-foreground">
-                        ({bCount}) {item.question.options?.[1]}
-                      </span>
-                    </div>
-                    <div className="flex h-3 w-full overflow-hidden rounded-full bg-foreground">
-                      <div
-                        className="h-full aud-bg transition-all duration-500"
-                        style={{ width: `${aPct}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex justify-between text-[11px]">
-                      <span>
-                        {item.optionAVoters.map((id) => getPlayer(id)?.emoji).join(" ")}
-                      </span>
-                      <span>
-                        {item.optionBVoters.map((id) => getPlayer(id)?.emoji).join(" ")}
-                      </span>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
+            {result.prompts.map((item, idx) => {
+              const aCount = item.optionAVoters.length;
+              const bCount = item.optionBVoters.length;
+              const total = Math.max(1, aCount + bCount);
+              const aPct = Math.round((aCount / total) * 100);
+              return (
+                <motion.div
+                  key={item.question.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: idx * 0.05 }}
+                  className="soft-card rounded-3xl p-4"
+                >
+                  <p className="font-display text-sm font-bold aud-ink-dark mb-2">
+                    {item.question.prompt}
+                  </p>
+                  <div className="flex justify-between text-xs font-extrabold gap-3 mb-1.5">
+                    <span className="aud-text leading-snug">
+                      {item.question.options?.[0]} ({aCount})
+                    </span>
+                    <span className="aud-ink-dark text-right leading-snug">
+                      {item.question.options?.[1]} ({bCount})
+                    </span>
+                  </div>
+                  <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#241634]">
+                    <div
+                      className="h-full aud-gradient-bg transition-all duration-500"
+                      style={{ width: `${aPct}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex justify-between text-[11px] font-bold opacity-80">
+                    <span>
+                      {item.optionAVoters.map((id) => getAvatarEmojiFallback(getPlayer(id)?.emoji)).join(" ")}
+                    </span>
+                    <span>
+                      {item.optionBVoters.map((id) => getAvatarEmojiFallback(getPlayer(id)?.emoji)).join(" ")}
+                    </span>
+                  </div>
+                </motion.div>
+              );
+            })}
           </motion.main>
         )}
+
+        <p className="mt-4 text-center text-[11px] font-bold opacity-40">
+          {APP_BRAND.name}
+        </p>
       </div>
 
       {/* Bottom Advance Bar */}
-      <div className="fixed bottom-0 inset-x-0 z-20 border-t border-border/80 bg-background/95 backdrop-blur-sm safe-bottom">
-        <div className="mx-auto max-w-md px-4 pt-3">
+      <div className="fixed bottom-0 inset-x-0 z-20 safe-bottom bg-gradient-to-t from-white/95 via-white/85 to-transparent pt-4">
+        <div className="mx-auto max-w-md px-4">
           <button
             type="button"
             id="next-round-btn"
             onClick={() => {
               sound.tap();
+              haptics.light();
               onAdvance(turnToken);
             }}
-            className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl aud-bg btn-tactile font-display text-lg font-extrabold"
+            className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl soft-cta font-display text-lg font-bold"
           >
             {isFinalRound ? (
               <>
                 <Trophy className="h-5 w-5" />
-                See Final Leaderboard
+                See Final Results
               </>
             ) : (
               <>
-                Next Round ({roundIndex + 2} of {totalRounds})
+                {roundIndex + 2 === totalRounds && totalRounds >= 3
+                  ? "Next: 2× Finale Round!"
+                  : `Next Round (${roundIndex + 2}/${totalRounds})`}
                 <ArrowRight className="h-5 w-5" />
               </>
             )}
