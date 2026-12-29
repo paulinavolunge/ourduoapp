@@ -56,12 +56,14 @@ export default function Dashboard() {
       const coupleId = profile.id < (profile.partner_id || "") ? profile.id : profile.partner_id;
 
       // Check for existing session
-      let { data: session, error: sessionError } = await supabase
+      const { data: existingSession } = await supabase
         .from("couple_daily_sessions")
         .select("*")
         .eq("couple_id", coupleId!)
         .eq("date", today)
         .maybeSingle();
+
+      let session = existingSession;
 
       // If no session, create one
       if (!session) {
@@ -123,8 +125,8 @@ export default function Dashboard() {
           }
         }
       }
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to load question");
     } finally {
       setLoading(false);
     }
@@ -147,8 +149,8 @@ export default function Dashboard() {
 
       await loadDailyQuestion();
       toast.success("Answer submitted!");
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "Failed to submit answer");
     }
   };
 

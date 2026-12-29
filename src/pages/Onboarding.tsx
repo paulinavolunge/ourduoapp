@@ -48,8 +48,8 @@ export default function Onboarding() {
       await refreshProfile();
       toast.success("Name updated!");
       setStep("code");
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "An error occurred");
     } finally {
       setLoading(false);
     }
@@ -107,8 +107,8 @@ export default function Onboarding() {
       await refreshProfile();
       toast.success("🎉 Successfully linked with your partner!");
       navigate("/dashboard");
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "An error occurred");
     } finally {
       setLoading(false);
     }

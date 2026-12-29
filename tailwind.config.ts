@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import tailwindcssAnimate from "tailwindcss-animate";
 
 export default {
   darkMode: ["class"],
@@ -13,6 +14,10 @@ export default {
       },
     },
     extend: {
+      fontFamily: {
+        display: ['"Bricolage Grotesque"', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
@@ -29,6 +34,16 @@ export default {
           DEFAULT: "hsl(var(--success))",
           foreground: "hsl(var(--success-foreground))",
           light: "hsl(var(--success-light))",
+        },
+        marigold: {
+          DEFAULT: "hsl(var(--marigold))",
+          foreground: "hsl(var(--marigold-foreground))",
+          light: "hsl(var(--marigold-light))",
+        },
+        curtain: {
+          DEFAULT: "hsl(var(--curtain))",
+          surface: "hsl(var(--curtain-surface))",
+          foreground: "hsl(var(--curtain-foreground))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -94,5 +109,5 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [tailwindcssAnimate],
 } satisfies Config;
