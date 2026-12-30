@@ -15,7 +15,7 @@ const queryClient = new QueryClient();
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
-      <Sonner position="top-center" offset={64} richColors />
+      <Sonner position="bottom-center" offset={104} richColors />
       <BrowserRouter>
         <AuthProvider>
           <Routes>

@@ -8,6 +8,7 @@ import {
   computeBlitzSpeedBonus,
   createSession,
   getActiveRoundMode,
+  getBlitzQuestionsForRound,
   getCurrentActor,
   getCurrentQuestion,
   isFinaleBonusRound,
@@ -44,6 +45,7 @@ function renderCurrent(session: ReturnType<typeof createSession>["session"]) {
         roundIndex: session.roundIndex,
         totalRounds: session.totalRounds,
         isBonusRound: bonusRound,
+        isSprintMode: session.mode === "this_or_that",
         turnToken: session.turnToken,
         muted: false,
         onToggleMute: () => {},
@@ -63,7 +65,7 @@ function renderCurrent(session: ReturnType<typeof createSession>["session"]) {
         partnerPlayer,
         targetPlayer,
         question,
-        allQuestions: session.questions,
+        allQuestions: getBlitzQuestionsForRound(session),
         roundIndex: session.roundIndex,
         totalRounds: session.totalRounds,
         isBonusRound: bonusRound,
@@ -87,6 +89,7 @@ function renderCurrent(session: ReturnType<typeof createSession>["session"]) {
         roundIndex: session.roundIndex,
         totalRounds: session.totalRounds,
         isBonusRound: bonusRound,
+        isSprintMode: session.mode === "this_or_that",
         turnToken: session.turnToken,
         result: session.lastResult,
         muted: false,
@@ -166,7 +169,7 @@ describe("SSR render smoke test across all 5 modes and 3 audiences", () => {
             } else {
               session = submitTurn(session, session.turnToken, {
                 kind: "this_or_that",
-                picks: session.questions.map((q) => ({
+                picks: getBlitzQuestionsForRound(session).map((q) => ({
                   questionId: q.id,
                   optionIndex: 0,
                   elapsedMs: 1500,

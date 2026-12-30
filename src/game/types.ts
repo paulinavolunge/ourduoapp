@@ -157,7 +157,7 @@ export interface GameQuestion {
   id: string;
   mode: PlayableCardMode;
   audiences: Audience[];
-  prompt: string;
+  prompt?: string;
   selfPrompt?: string;
   guessPrompt?: string;
   targetPrompt?: string;
@@ -389,5 +389,6 @@ export interface GameSessionState {
   roundHistory: RoundResult[];
   lastResult: RoundResult | null;
   usedCommentaries: string[];
+  seenQuestionIds: string[];
   createdAt: number;
 }

@@ -20,6 +20,7 @@ interface PrivacyCurtainProps {
   roundIndex: number;
   totalRounds: number;
   isBonusRound: boolean;
+  isSprintMode?: boolean;
   turnToken: number;
   muted: boolean;
   onToggleMute: () => void;
@@ -58,6 +59,7 @@ export function PrivacyCurtain({
   roundIndex,
   totalRounds,
   isBonusRound,
+  isSprintMode = false,
   turnToken,
   muted,
   onToggleMute,
@@ -97,7 +99,7 @@ export function PrivacyCurtain({
             <span>{APP_BRAND.name}</span>
             <span className="opacity-50">·</span>
             <span>
-              {cardMode === "this_or_that"
+              {isSprintMode
                 ? "Blitz"
                 : isBonusRound
                 ? "2× Finale"

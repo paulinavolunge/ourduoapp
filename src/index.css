@@ -254,3 +254,33 @@
     }
   }
 }
+
+/* Keep toasts cleanly below question content and above fixed bottom CTA bars */
+[data-sonner-toaster][data-y-position="bottom"] {
+  bottom: calc(max(0.9rem, env(safe-area-inset-bottom)) + 5.75rem) !important;
+  left: 0 !important;
+  right: 0 !important;
+  transform: none !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  padding-inline: 1rem !important;
+  pointer-events: none !important;
+}
+
+[data-sonner-toaster][data-y-position="bottom"] [data-sonner-toast] {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  width: fit-content !important;
+  max-width: min(310px, calc(100vw - 2rem)) !important;
+  margin: 0 auto !important;
+  border-radius: 9999px !important;
+  padding: 0.45rem 0.95rem !important;
+  font-size: 0.78rem !important;
+  font-weight: 800 !important;
+  line-height: 1.25 !important;
+  pointer-events: none !important;
+  box-shadow: 0 10px 24px -10px rgba(42, 23, 59, 0.25) !important;
+}

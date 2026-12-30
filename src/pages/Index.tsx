@@ -7,6 +7,7 @@ import {
   canSkipQuestion,
   createSession,
   getActiveRoundMode,
+  getBlitzQuestionsForRound,
   getCurrentActor,
   getCurrentQuestion,
   isFinaleBonusRound,
@@ -172,6 +173,7 @@ export default function Index() {
       if (!prev) return prev;
       const next = skipCurrentQuestion(prev, turnToken);
       if (next !== prev) {
+        saveSeenQuestionIds(next.audience, next.mode, next.seenQuestionIds);
         toast.success("Fresh question!", { duration: 1100 });
       }
       return next;
@@ -311,6 +313,7 @@ export default function Index() {
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
           isBonusRound={bonusRound}
+          isSprintMode={session.mode === "this_or_that"}
           turnToken={session.turnToken}
           muted={muted}
           onToggleMute={handleToggleMute}
@@ -329,7 +332,7 @@ export default function Index() {
           partnerPlayer={partnerPlayer}
           targetPlayer={targetPlayer}
           question={question}
-          allQuestions={session.questions}
+          allQuestions={getBlitzQuestionsForRound(session)}
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
           isBonusRound={bonusRound}
@@ -352,6 +355,7 @@ export default function Index() {
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
           isBonusRound={bonusRound}
+          isSprintMode={session.mode === "this_or_that"}
           turnToken={session.turnToken}
           result={session.lastResult}
           muted={muted}

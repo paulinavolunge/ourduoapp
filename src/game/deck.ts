@@ -20,7 +20,29 @@ export interface DrawDeckResult {
   exhaustedReshuffle: boolean;
 }
 
-const MIX_MODES: PlayableCardMode[] = ["hot_seat", "most_likely_to", "mind_reader"];
+export const MIX_MODES: PlayableCardMode[] = [
+  "hot_seat",
+  "most_likely_to",
+  "mind_reader",
+  "this_or_that",
+];
+
+/**
+ * Deduplicates IDs while keeping the LATEST occurrence at the tail,
+ * preserving chronological recency order.
+ */
+export function dedupeKeepLatest(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const reversed: string[] = [];
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const id = ids[i];
+    if (!seen.has(id)) {
+      seen.add(id);
+      reversed.push(id);
+    }
+  }
+  return reversed.reverse();
+}
 
 export function getFilteredPool(
   questions: GameQuestion[],
@@ -35,8 +57,122 @@ export function getFilteredPool(
   return questions.filter((q) => q.mode === mode && q.audiences.includes(audience));
 }
 
+interface SinglePoolDraw {
+  deck: GameQuestion[];
+  unseenReserve: GameQuestion[];
+  olderSeenReserve: GameQuestion[];
+  recentSeenReserve: GameQuestion[];
+  nextPoolSeenIds: string[];
+  exhausted: boolean;
+}
+
+function drawFromSingleModePool(
+  pool: GameQuestion[],
+  count: number,
+  poolSeenChronological: string[],
+  rng: () => number
+): SinglePoolDraw {
+  const effectiveCount = Math.max(0, Math.min(count, pool.length));
+  if (effectiveCount === 0) {
+    return {
+      deck: [],
+      unseenReserve: [],
+      olderSeenReserve: [],
+      recentSeenReserve: [],
+      nextPoolSeenIds: poolSeenChronological,
+      exhausted: false,
+    };
+  }
+
+  const byId = new Map(pool.map((q) => [q.id, q]));
+  const cleanSeen = dedupeKeepLatest(poolSeenChronological).filter((id) => byId.has(id));
+  const poolSeenSet = new Set(cleanSeen);
+
+  const unseen = shuffleArray(
+    pool.filter((q) => !poolSeenSet.has(q.id)),
+    rng
+  );
+
+  if (unseen.length >= effectiveCount) {
+    const deck = unseen.slice(0, effectiveCount);
+    const unseenReserve = unseen.slice(effectiveCount);
+    const recentCount = Math.min(effectiveCount, cleanSeen.length);
+    const recentIds = cleanSeen.slice(cleanSeen.length - recentCount);
+    const olderIds = cleanSeen.slice(0, cleanSeen.length - recentCount);
+    const olderSeenReserve = shuffleArray(
+      olderIds.map((id) => byId.get(id)!).filter(Boolean),
+      rng
+    );
+    const recentSeenReserve = shuffleArray(
+      recentIds.map((id) => byId.get(id)!).filter(Boolean),
+      rng
+    );
+    const nextPoolSeenIds = dedupeKeepLatest([
+      ...cleanSeen,
+      ...deck.map((q) => q.id),
+    ]);
+    return {
+      deck,
+      unseenReserve,
+      olderSeenReserve,
+      recentSeenReserve,
+      nextPoolSeenIds,
+      exhausted: false,
+    };
+  }
+
+  // Unseen pool exhausted — use every remaining unseen question first,
+  // then refill from the OLDEST seen questions while excluding the most recent game(s)
+  // whenever enough cards exist to prevent consecutive-game repeats.
+  const pickedSoFar = unseen;
+  const pickedIds = new Set(pickedSoFar.map((q) => q.id));
+  const needed = effectiveCount - pickedSoFar.length;
+
+  const seenCandidates = cleanSeen
+    .filter((id) => !pickedIds.has(id))
+    .map((id) => byId.get(id)!)
+    .filter(Boolean);
+
+  // Include any pool card somehow absent from both unseen and cleanSeen defensively
+  const seenCandidateIds = new Set(seenCandidates.map((q) => q.id));
+  const fallbackExtras = pool.filter(
+    (q) => !pickedIds.has(q.id) && !seenCandidateIds.has(q.id)
+  );
+  const orderedCandidates = [...fallbackExtras, ...seenCandidates];
+
+  const desiredExclude = Math.max(effectiveCount + 2, Math.floor(pool.length / 2));
+  const maxExclude = Math.max(0, orderedCandidates.length - needed);
+  const excludeCount = Math.min(desiredExclude, maxExclude);
+
+  const olderCandidates = orderedCandidates.slice(
+    0,
+    orderedCandidates.length - excludeCount
+  );
+  const excludedRecentCandidates = orderedCandidates.slice(
+    orderedCandidates.length - excludeCount
+  );
+
+  const olderShuffled = shuffleArray(olderCandidates, rng);
+  const refill = olderShuffled.slice(0, needed);
+  const deck = shuffleArray([...pickedSoFar, ...refill], rng);
+  const olderSeenReserve = olderShuffled.slice(needed);
+  const recentSeenReserve = shuffleArray(excludedRecentCandidates, rng);
+
+  // Reset this pool's seen list to ALL cards dealt in the new deck (both pickedSoFar and refill)
+  const nextPoolSeenIds = deck.map((q) => q.id);
+
+  return {
+    deck,
+    unseenReserve: [],
+    olderSeenReserve,
+    recentSeenReserve,
+    nextPoolSeenIds,
+    exhausted: true,
+  };
+}
+
 /**
- * Draws `requestedCount` unique questions for `(audience, mode)` plus a shuffled `reserve`
+ * Draws `requestedCount` unique questions for `(audience, mode)` plus a prioritized `reserve`
  * array used for penalty-free Skip/Swap Question without repeating within a session.
  */
 export function drawSessionDeck(
@@ -51,105 +187,116 @@ export function drawSessionDeck(
   const effectiveCount = Math.max(0, Math.min(requestedCount, pool.length));
 
   if (effectiveCount === 0) {
-    return { deck: [], reserve: [], updatedSeenIds: [], exhaustedReshuffle: false };
+    return { deck: [], reserve: [], updatedSeenIds: dedupeKeepLatest(seenIds), exhaustedReshuffle: false };
   }
 
-  const seenSet = new Set(seenIds);
+  const cleanAllSeen = dedupeKeepLatest(seenIds);
   const poolIds = new Set(pool.map((p) => p.id));
-
-  let deck: GameQuestion[] = [];
-  let reserve: GameQuestion[] = [];
-  let exhaustedReshuffle = false;
-  let updatedSeenIds: string[] = [];
+  const otherPoolSeenIds = cleanAllSeen.filter((id) => !poolIds.has(id));
 
   if (mode === "party_mix") {
-    // Interleave hot_seat -> most_likely_to -> mind_reader for lively variety
-    const buckets: Record<PlayableCardMode, GameQuestion[]> = {
-      hot_seat: [],
-      most_likely_to: [],
-      mind_reader: [],
-      this_or_that: [],
-    };
-    const fallbackBuckets: Record<PlayableCardMode, GameQuestion[]> = {
-      hot_seat: [],
-      most_likely_to: [],
-      mind_reader: [],
-      this_or_that: [],
+    const modeRotation = shuffleArray([...MIX_MODES], rng);
+    const modePools: Record<PlayableCardMode, GameQuestion[]> = {
+      hot_seat: pool.filter((q) => q.mode === "hot_seat"),
+      most_likely_to: pool.filter((q) => q.mode === "most_likely_to"),
+      mind_reader: pool.filter((q) => q.mode === "mind_reader"),
+      this_or_that: pool.filter((q) => q.mode === "this_or_that"),
     };
 
-    for (const m of MIX_MODES) {
-      const mPool = pool.filter((q) => q.mode === m);
-      buckets[m] = shuffleArray(mPool.filter((q) => !seenSet.has(q.id)), rng);
-      fallbackBuckets[m] = shuffleArray(mPool.filter((q) => seenSet.has(q.id)), rng);
-    }
+    const quotas: Record<PlayableCardMode, number> = {
+      hot_seat: 0,
+      most_likely_to: 0,
+      mind_reader: 0,
+      this_or_that: 0,
+    };
 
-    const pickedIds = new Set<string>();
-    const refillUsedIds: string[] = [];
-    let turn = 0;
-
-    while (deck.length < effectiveCount && turn < effectiveCount * 4) {
-      const m = MIX_MODES[turn % MIX_MODES.length];
-      turn += 1;
-      if (buckets[m].length > 0) {
-        const next = buckets[m].shift()!;
-        deck.push(next);
-        pickedIds.add(next.id);
-      } else if (fallbackBuckets[m].length > 0) {
-        const next = fallbackBuckets[m].shift()!;
-        deck.push(next);
-        pickedIds.add(next.id);
-        refillUsedIds.push(next.id);
-        exhaustedReshuffle = true;
+    let assigned = 0;
+    let cursor = 0;
+    const maxLoops = effectiveCount * MIX_MODES.length + MIX_MODES.length;
+    while (assigned < effectiveCount && cursor < maxLoops) {
+      const m = modeRotation[cursor % modeRotation.length];
+      cursor += 1;
+      if (quotas[m] < modePools[m].length) {
+        quotas[m] += 1;
+        assigned += 1;
       }
     }
 
-    reserve = shuffleArray(
-      pool.filter((q) => !pickedIds.has(q.id)),
-      rng
-    );
+    const drawnByMode: Record<PlayableCardMode, GameQuestion[]> = {
+      hot_seat: [],
+      most_likely_to: [],
+      mind_reader: [],
+      this_or_that: [],
+    };
+    const unseenRes: GameQuestion[] = [];
+    const olderRes: GameQuestion[] = [];
+    const recentRes: GameQuestion[] = [];
+    const nextMixSeenParts: string[] = [];
+    let exhaustedReshuffle = false;
 
-    if (exhaustedReshuffle) {
-      updatedSeenIds = refillUsedIds;
-    } else {
-      updatedSeenIds = Array.from(
-        new Set([...seenIds.filter((id) => poolIds.has(id)), ...deck.map((q) => q.id)])
-      );
+    for (const m of MIX_MODES) {
+      const mPool = modePools[m];
+      const mPoolIds = new Set(mPool.map((q) => q.id));
+      const mSeen = cleanAllSeen.filter((id) => mPoolIds.has(id));
+      if (quotas[m] > 0) {
+        const res = drawFromSingleModePool(mPool, quotas[m], mSeen, rng);
+        drawnByMode[m] = res.deck;
+        unseenRes.push(...res.unseenReserve);
+        olderRes.push(...res.olderSeenReserve);
+        recentRes.push(...res.recentSeenReserve);
+        nextMixSeenParts.push(...res.nextPoolSeenIds);
+        if (res.exhausted) exhaustedReshuffle = true;
+      } else {
+        const mSeenSet = new Set(mSeen);
+        const mById = new Map(mPool.map((q) => [q.id, q]));
+        unseenRes.push(...mPool.filter((q) => !mSeenSet.has(q.id)));
+        olderRes.push(...mSeen.map((id) => mById.get(id)!).filter(Boolean));
+        nextMixSeenParts.push(...mSeen);
+      }
     }
+
+    // Interleave drawn cards across modeRotation so consecutive rounds stay varied
+    const deck: GameQuestion[] = [];
+    let turn = 0;
+    while (deck.length < effectiveCount && turn < effectiveCount * MIX_MODES.length + 4) {
+      const m = modeRotation[turn % modeRotation.length];
+      turn += 1;
+      if (drawnByMode[m].length > 0) {
+        deck.push(drawnByMode[m].shift()!);
+      }
+    }
+
+    const reserve = [
+      ...shuffleArray(unseenRes, rng),
+      ...shuffleArray(olderRes, rng),
+      ...shuffleArray(recentRes, rng),
+    ];
+
+    const updatedSeenIds = dedupeKeepLatest([
+      ...otherPoolSeenIds,
+      ...nextMixSeenParts,
+    ]);
 
     return { deck, reserve, updatedSeenIds, exhaustedReshuffle };
   }
 
-  const unseen = shuffleArray(
-    pool.filter((q) => !seenSet.has(q.id)),
-    rng
-  );
+  const poolSeenChronological = cleanAllSeen.filter((id) => poolIds.has(id));
+  const res = drawFromSingleModePool(pool, effectiveCount, poolSeenChronological, rng);
 
-  if (unseen.length >= effectiveCount) {
-    deck = unseen.slice(0, effectiveCount);
-    const chosenIds = new Set(deck.map((q) => q.id));
-    reserve = [
-      ...unseen.slice(effectiveCount),
-      ...shuffleArray(pool.filter((q) => seenSet.has(q.id) && !chosenIds.has(q.id)), rng),
-    ];
-    updatedSeenIds = Array.from(
-      new Set([...seenIds.filter((id) => poolIds.has(id)), ...deck.map((q) => q.id)])
-    );
-    return { deck, reserve, updatedSeenIds, exhaustedReshuffle: false };
-  }
+  const reserve = [
+    ...res.unseenReserve,
+    ...res.olderSeenReserve,
+    ...res.recentSeenReserve,
+  ];
+  const updatedSeenIds = dedupeKeepLatest([
+    ...otherPoolSeenIds,
+    ...res.nextPoolSeenIds,
+  ]);
 
-  // Unseen pool exhausted — use all unseen first, then reshuffle remaining
-  const pickedSoFar = unseen;
-  const pickedIds = new Set(pickedSoFar.map((q) => q.id));
-  const refillPool = shuffleArray(
-    pool.filter((q) => !pickedIds.has(q.id)),
-    rng
-  );
-  const needed = effectiveCount - pickedSoFar.length;
-  const refill = refillPool.slice(0, needed);
-  deck = [...pickedSoFar, ...refill];
-  reserve = refillPool.slice(needed);
-  exhaustedReshuffle = true;
-  updatedSeenIds = refill.map((q) => q.id);
-
-  return { deck, reserve, updatedSeenIds, exhaustedReshuffle };
+  return {
+    deck: res.deck,
+    reserve,
+    updatedSeenIds,
+    exhaustedReshuffle: res.exhausted,
+  };
 }

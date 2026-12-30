@@ -26,6 +26,7 @@ interface RoundRevealViewProps {
   roundIndex: number;
   totalRounds: number;
   isBonusRound: boolean;
+  isSprintMode?: boolean;
   turnToken: number;
   result: RoundResult | null;
   muted: boolean;
@@ -74,6 +75,7 @@ export function RoundRevealView({
   roundIndex,
   totalRounds,
   isBonusRound,
+  isSprintMode = false,
   turnToken,
   result,
   muted,
@@ -165,8 +167,7 @@ export function RoundRevealView({
   };
 
   const getPlayer = (id: string) => players.find((p) => p.id === id);
-  const isFinalRound =
-    cardMode === "this_or_that" || roundIndex + 1 >= totalRounds;
+  const isFinalRound = isSprintMode || roundIndex + 1 >= totalRounds;
 
   // Brief auto-running suspense gate (tap anywhere to reveal instantly)
   if (phase === "ROUND_READY") {
@@ -230,7 +231,11 @@ export function RoundRevealView({
           >
             <Sparkles className="h-3.5 w-3.5" />
             {result.kind === "this_or_that"
-              ? "Blitz Reveal"
+              ? isSprintMode
+                ? "Blitz Reveal"
+                : result.isBonusRound
+                ? "2× Blitz Finale"
+                : `Round ${roundIndex + 1} · Blitz`
               : result.isBonusRound
               ? "2× Finale Reveal"
               : `Round ${roundIndex + 1} Reveal`}

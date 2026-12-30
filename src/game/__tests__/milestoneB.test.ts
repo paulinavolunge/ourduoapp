@@ -18,6 +18,7 @@ import {
   computeBlitzSpeedBonus,
   createSession,
   getActiveRoundMode,
+  getBlitzQuestionsForRound,
   getCurrentQuestion,
   revealRound,
   skipCurrentQuestion,
@@ -213,11 +214,12 @@ describe("v2.1 Overhaul: Skip Question, Party Mix, Rematch & Commentary", () => 
 
     expect(session.totalRounds).toBe(4);
     const modesSeen = new Set(session.questions.map((q) => q.mode));
-    expect(modesSeen.size).toBe(3); // hot_seat, most_likely_to, mind_reader
+    expect(modesSeen.size).toBe(4); // hot_seat, most_likely_to, mind_reader, this_or_that
 
     for (let r = 0; r < session.totalRounds; r++) {
       const m = getActiveRoundMode(session);
-      for (const actor of session.turnQueue) {
+      const queue = [...session.turnQueue];
+      for (const actor of queue) {
         session = unlockCurtain(session, session.turnToken);
         if (m === "hot_seat") {
           session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
@@ -226,12 +228,22 @@ describe("v2.1 Overhaul: Skip Question, Party Mix, Rematch & Commentary", () => 
             kind: "most_likely_to",
             targetPlayerId: players[0].id,
           });
-        } else {
+        } else if (m === "mind_reader") {
           session = submitTurn(session, session.turnToken, {
             kind: "mind_reader",
             ownOptionIndex: 0,
             targetPlayerId: actor.targetPlayerId!,
             predictedOptionIndex: 0,
+          });
+        } else {
+          session = submitTurn(session, session.turnToken, {
+            kind: "this_or_that",
+            picks: getBlitzQuestionsForRound(session).map((q) => ({
+              questionId: q.id,
+              optionIndex: 0,
+              elapsedMs: 1500,
+              speedBonus: computeBlitzSpeedBonus(1500),
+            })),
           });
         }
       }

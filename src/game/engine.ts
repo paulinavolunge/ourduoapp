@@ -1,6 +1,6 @@
 import { createEmptyPlayerStats } from "@/game/awards";
 import { pickCommentary } from "@/game/commentary";
-import { drawSessionDeck } from "@/game/deck";
+import { dedupeKeepLatest, drawSessionDeck } from "@/game/deck";
 import {
   AUDIENCE_LIMITS,
   GAME_MODES,
@@ -223,6 +223,7 @@ export function createSession(input: CreateSessionInput): CreateSessionOutput {
     roundHistory: [],
     lastResult: null,
     usedCommentaries: [],
+    seenQuestionIds: updatedSeenIds,
     createdAt: Date.now(),
   };
 
@@ -235,6 +236,14 @@ export function getCurrentActor(session: GameSessionState): TurnActor | null {
 
 export function getCurrentQuestion(session: GameSessionState): GameQuestion | null {
   return session.questions[session.roundIndex] ?? null;
+}
+
+export function getBlitzQuestionsForRound(session: GameSessionState): GameQuestion[] {
+  if (session.mode === "this_or_that") {
+    return session.questions;
+  }
+  const current = session.questions[session.roundIndex];
+  return current ? [current] : [];
 }
 
 export function canSkipQuestion(session: GameSessionState): boolean {
@@ -267,6 +276,10 @@ export function skipCurrentQuestion(
   const nextQuestions = session.questions.map((q, idx) =>
     idx === session.roundIndex ? replacement : q
   );
+  const nextSeenQuestionIds = dedupeKeepLatest([
+    ...(session.seenQuestionIds ?? session.questions.map((q) => q.id)),
+    replacement.id,
+  ]);
 
   // If still on Player 1's active turn, swap seamlessly in-place with zero extra handoff click
   const keepActive = session.turnIndex === 0 && session.phase === "ACTIVE_TURN";
@@ -275,6 +288,7 @@ export function skipCurrentQuestion(
     ...session,
     questions: nextQuestions,
     reserveQuestions: nextReserve,
+    seenQuestionIds: nextSeenQuestionIds,
     submissions: {},
     turnIndex: 0,
     phase: keepActive ? "ACTIVE_TURN" : "HANDOFF",
@@ -332,8 +346,9 @@ export function submitTurn(
     }
   } else if (cardMode === "this_or_that") {
     if (submission.kind !== "this_or_that") return session;
-    if (submission.picks.length !== session.questions.length) return session;
-    const validIds = new Set(session.questions.map((q) => q.id));
+    const blitzQuestions = getBlitzQuestionsForRound(session);
+    if (submission.picks.length !== blitzQuestions.length) return session;
+    const validIds = new Set(blitzQuestions.map((q) => q.id));
     const seenPickIds = new Set<string>();
     for (const pick of submission.picks) {
       if (!validIds.has(pick.questionId) || seenPickIds.has(pick.questionId)) return session;
@@ -748,6 +763,9 @@ function evaluateBlitzRound(session: GameSessionState): {
   stats: Record<string, PlayerStats>;
   usedCommentaries: string[];
 } {
+  const blitzQuestions = getBlitzQuestionsForRound(session);
+  const isBonusRound = isFinaleBonusRound(session);
+  const mult = isBonusRound ? 2 : 1;
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
   const speedBonuses: Record<string, number> = {};
@@ -756,7 +774,7 @@ function evaluateBlitzRound(session: GameSessionState): {
   for (const p of session.players) {
     stats[p.id] = { ...(session.stats[p.id] ?? createEmptyPlayerStats()) };
     const sub = session.submissions[p.id] as BlitzSubmission;
-    const speedSum = sub.picks.reduce((acc, pk) => acc + Math.max(0, pk.speedBonus), 0);
+    const speedSum = sub.picks.reduce((acc, pk) => acc + Math.max(0, pk.speedBonus), 0) * mult;
     const avgMs =
       sub.picks.length > 0
         ? Math.round(
@@ -766,14 +784,19 @@ function evaluateBlitzRound(session: GameSessionState): {
         : 0;
     speedBonuses[p.id] = speedSum;
     matchBonuses[p.id] = 0;
-    stats[p.id].fastestBlitzAvgMs = avgMs;
+    if (avgMs > 0) {
+      stats[p.id].fastestBlitzAvgMs =
+        stats[p.id].fastestBlitzAvgMs > 0
+          ? Math.min(stats[p.id].fastestBlitzAvgMs, avgMs)
+          : avgMs;
+    }
     scores[p.id] = (scores[p.id] ?? 0) + speedSum;
   }
 
   const prompts: BlitzPromptBreakdown[] = [];
   let totalUnanimous = 0;
 
-  for (const q of session.questions) {
+  for (const q of blitzQuestions) {
     const optionAVoters: string[] = [];
     const optionBVoters: string[] = [];
     for (const p of session.players) {
@@ -798,8 +821,9 @@ function evaluateBlitzRound(session: GameSessionState): {
           ? optionBVoters
           : [...optionAVoters, ...optionBVoters];
       for (const id of winners) {
-        matchBonuses[id] += BLITZ_MATCH_POINTS;
-        scores[id] = (scores[id] ?? 0) + BLITZ_MATCH_POINTS;
+        const pts = BLITZ_MATCH_POINTS * mult;
+        matchBonuses[id] += pts;
+        scores[id] = (scores[id] ?? 0) + pts;
         stats[id].consensusHits += 1;
       }
       if (aLen === session.players.length || bLen === session.players.length) {
@@ -816,7 +840,7 @@ function evaluateBlitzRound(session: GameSessionState): {
     });
   }
 
-  const ratio = session.questions.length > 0 ? totalUnanimous / session.questions.length : 0;
+  const ratio = blitzQuestions.length > 0 ? totalUnanimous / blitzQuestions.length : 0;
   const bucket =
     ratio >= 0.7 ? "blitz_high_sync" : ratio >= 0.3 ? "blitz_mixed" : "blitz_opposite";
   const { text: commentary, updatedUsed } = pickCommentary(
@@ -831,7 +855,7 @@ function evaluateBlitzRound(session: GameSessionState): {
       prompts,
       speedBonuses,
       matchBonuses,
-      isBonusRound: false,
+      isBonusRound,
       commentary,
     },
     scores,

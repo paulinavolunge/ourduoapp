@@ -1,4 +1,4 @@
-import { bucketKey } from "@/game/deck";
+import { dedupeKeepLatest } from "@/game/deck";
 import {
   AUDIENCE_LIMITS,
   PLAYER_COLORS,
@@ -127,15 +127,27 @@ export function saveRoster(audience: Audience, players: Player[]): void {
   writeJson(KEYS.rosters, all);
 }
 
-export function loadSeenQuestionIds(audience: Audience, mode: GameMode): string[] {
+export function loadSeenQuestionIds(audience: Audience, _mode?: GameMode): string[] {
   const all = readJson<Record<string, string[]>>(KEYS.seen, {});
-  const list = all[bucketKey(audience, mode)];
-  return Array.isArray(list) ? list : [];
+  const v2Key = `v2:${audience}`;
+  const current = all[v2Key];
+  if (Array.isArray(current)) {
+    return dedupeKeepLatest(current);
+  }
+  // Migrate any legacy per-mode seen arrays for this audience
+  const merged: string[] = [];
+  const prefix = `${audience}:`;
+  for (const [key, list] of Object.entries(all)) {
+    if (key.startsWith(prefix) && Array.isArray(list)) {
+      merged.push(...list);
+    }
+  }
+  return dedupeKeepLatest(merged);
 }
 
-export function saveSeenQuestionIds(audience: Audience, mode: GameMode, ids: string[]): void {
+export function saveSeenQuestionIds(audience: Audience, _mode: GameMode, ids: string[]): void {
   const all = readJson<Record<string, string[]>>(KEYS.seen, {});
-  all[bucketKey(audience, mode)] = Array.from(new Set(ids));
+  all[`v2:${audience}`] = dedupeKeepLatest(ids);
   writeJson(KEYS.seen, all);
 }
 
@@ -180,6 +192,9 @@ export function loadActiveSession(): GameSessionState | null {
     gameLength: raw.gameLength === "full" ? "full" : "quick",
     reserveQuestions: Array.isArray(raw.reserveQuestions) ? raw.reserveQuestions : [],
     usedCommentaries: Array.isArray(raw.usedCommentaries) ? raw.usedCommentaries : [],
+    seenQuestionIds: Array.isArray(raw.seenQuestionIds)
+      ? raw.seenQuestionIds
+      : raw.questions.map((q) => q.id),
     phase: raw.phase === "ACTIVE_TURN" ? "HANDOFF" : raw.phase,
     turnToken: typeof raw.turnToken === "number" ? raw.turnToken + 1 : 1,
   };

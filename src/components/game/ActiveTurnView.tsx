@@ -257,7 +257,7 @@ export function ActiveTurnView({
                 isBonusRound ? "aud-accent-pill" : "bg-black/5 aud-ink-dark/80"
               )}
             >
-              {cardMode === "this_or_that"
+              {cardMode === "this_or_that" && allQuestions.length > 1
                 ? `${blitzIdx + 1}/${allQuestions.length}`
                 : isBonusRound
                 ? "2× Bonus"

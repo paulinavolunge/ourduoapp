@@ -8,13 +8,26 @@ const FIRST_PERSON_RE = /\b(i|i'm|i'd|i'll|i've|me|my|mine|myself|we|we're|we'd|
 const SECOND_PERSON_RE = /\b(you|you're|you'd|you'll|you've|your|yours|yourself)\b/i;
 
 describe("Question perspective & quality regression suite", () => {
-  it("contains 72+ high-quality unique questions with valid options for every mode", () => {
-    expect(QUESTIONS.length).toBeGreaterThanOrEqual(72);
+  it("contains 240+ genuinely unique questions with valid options for every mode", () => {
+    expect(QUESTIONS.length).toBeGreaterThanOrEqual(240);
     const ids = new Set<string>();
+    const normalizedPrompts = new Set<string>();
+
     for (const q of QUESTIONS) {
       expect(ids.has(q.id), `Duplicate id: ${q.id}`).toBe(false);
       ids.add(q.id);
       expect(q.audiences.length).toBeGreaterThanOrEqual(1);
+
+      const primaryPrompt = (q.selfPrompt ?? q.prompt ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ");
+      expect(primaryPrompt.length, `Empty prompt on ${q.id}`).toBeGreaterThan(5);
+      expect(
+        normalizedPrompts.has(primaryPrompt),
+        `Duplicate prompt on ${q.id}: ${primaryPrompt}`
+      ).toBe(false);
+      normalizedPrompts.add(primaryPrompt);
 
       if (q.mode === "hot_seat") {
         expect(q.selfPrompt, q.id).toBeTruthy();
@@ -31,8 +44,9 @@ describe("Question perspective & quality regression suite", () => {
         expect(q.targetPrompt).not.toContain("{partner}");
       } else if (q.mode === "this_or_that") {
         expect(q.options?.length, q.id).toBe(2);
-        expect(q.prompt.length, q.id).toBeLessThanOrEqual(50);
+        expect((q.prompt ?? "").length, q.id).toBeLessThanOrEqual(50);
       } else if (q.mode === "most_likely_to") {
+        expect(q.prompt, q.id).toBeTruthy();
         expect(q.options).toBeUndefined();
       }
     }
@@ -84,9 +98,22 @@ describe("Question perspective & quality regression suite", () => {
     expect(samView.toLowerCase()).not.toContain("sam");
     expect(samView.toLowerCase()).toContain("alex");
 
+    // Verify all non-partnerScoped hot_seat questions keep the subject purely on Alex
+    for (const hq of QUESTIONS.filter((q) => q.mode === "hot_seat" && !q.partnerScoped)) {
+      const host = formatQuestionPrompt(hq, "hot_seat", { playerName: "Alex", partnerName: "Sam" });
+      const guesser = formatQuestionPrompt(hq, "guesser", { playerName: "Alex", partnerName: "Sam" });
+      const reveal = getRevealPrompt(hq, { playerName: "Alex", partnerName: "Sam" });
+      expect(host, hq.id).not.toContain("{");
+      expect(guesser, hq.id).toContain("Alex");
+      expect(guesser.toLowerCase(), hq.id).not.toContain("sam");
+      expect(guesser, hq.id).not.toContain("{");
+      expect(reveal, hq.id).toContain("Alex");
+      expect(reveal, hq.id).not.toContain("{");
+    }
+
     // Verify partnerScoped questions resolve consistently across host/guesser/reveal
     const partnerQuestions = QUESTIONS.filter((q) => q.partnerScoped);
-    expect(partnerQuestions.length).toBeGreaterThanOrEqual(3);
+    expect(partnerQuestions.length).toBeGreaterThanOrEqual(6);
     for (const pq of partnerQuestions) {
       expect(pq.audiences).toEqual(["couples"]);
       const host = formatQuestionPrompt(pq, "hot_seat", { playerName: "Alex", partnerName: "Sam" });
@@ -113,11 +140,11 @@ describe("Question perspective & quality regression suite", () => {
     }
   });
 
-  it("strictly isolates couples-only questions from friends and family and fills all pools", () => {
+  it("strictly isolates couples-only questions from friends and family and guarantees >= 20 per audience/mode", () => {
     const couplesOnly = QUESTIONS.filter(
       (q) => q.audiences.length === 1 && q.audiences[0] === "couples"
     );
-    expect(couplesOnly.length).toBeGreaterThanOrEqual(24);
+    expect(couplesOnly.length).toBeGreaterThanOrEqual(80);
     for (const q of couplesOnly) {
       expect(q.audiences.includes("family")).toBe(false);
       expect(q.audiences.includes("friends")).toBe(false);
@@ -127,7 +154,7 @@ describe("Question perspective & quality regression suite", () => {
     const modes: PlayableCardMode[] = ["hot_seat", "most_likely_to", "mind_reader", "this_or_that"];
     for (const a of audiences) {
       for (const m of modes) {
-        expect(getFilteredPool(QUESTIONS, a, m).length, `${a}/${m}`).toBeGreaterThanOrEqual(6);
+        expect(getFilteredPool(QUESTIONS, a, m).length, `${a}/${m}`).toBeGreaterThanOrEqual(20);
       }
     }
   });
