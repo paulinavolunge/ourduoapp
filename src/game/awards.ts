@@ -35,6 +35,15 @@ export function buildLeaderboard(session: GameSessionState): LeaderboardEntry[] 
     }))
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
+      const aRate =
+        a.stats.predictionAttempts > 0
+          ? a.stats.correctPredictions / a.stats.predictionAttempts
+          : 0;
+      const bRate =
+        b.stats.predictionAttempts > 0
+          ? b.stats.correctPredictions / b.stats.predictionAttempts
+          : 0;
+      if (Math.abs(bRate - aRate) > 1e-9) return bRate - aRate;
       if (b.stats.correctPredictions !== a.stats.correctPredictions) {
         return b.stats.correctPredictions - a.stats.correctPredictions;
       }

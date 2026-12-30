@@ -189,6 +189,8 @@ export interface HotSeatSubmission {
 export interface MostLikelySubmission {
   kind: "most_likely_to";
   targetPlayerId: string;
+  /** Required when session.players.length === 2: who this player predicts the other player voted for */
+  predictedPartnerVoteId?: string;
 }
 
 export interface MindReaderSubmission {
@@ -237,6 +239,17 @@ export interface HotSeatRoundResult {
   isAllCorrect: boolean;
 }
 
+export interface MostLikelyTwoPlayerRead {
+  playerId: string;
+  partnerId: string;
+  votedForId: string;
+  predictedPartnerVoteId: string;
+  actualPartnerVoteId: string;
+  predictionCorrect: boolean;
+  agreedWithPartner: boolean;
+  pointsEarned: number;
+}
+
 export interface MostLikelyRoundResult {
   kind: "most_likely_to";
   roundIndex: number;
@@ -255,6 +268,7 @@ export interface MostLikelyRoundResult {
   isUnanimous: boolean;
   isBonusRound: boolean;
   scoreDeltas: Record<string, number>;
+  twoPlayerReads?: MostLikelyTwoPlayerRead[];
   commentary: string;
 }
 

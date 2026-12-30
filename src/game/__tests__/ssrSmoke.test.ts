@@ -46,6 +46,7 @@ function renderCurrent(session: ReturnType<typeof createSession>["session"]) {
         totalRounds: session.totalRounds,
         isBonusRound: bonusRound,
         isSprintMode: session.mode === "this_or_that",
+        isTwoPlayer: session.players.length === 2,
         turnToken: session.turnToken,
         muted: false,
         onToggleMute: () => {},
@@ -89,6 +90,7 @@ function renderCurrent(session: ReturnType<typeof createSession>["session"]) {
         roundIndex: session.roundIndex,
         totalRounds: session.totalRounds,
         isBonusRound: bonusRound,
+        nextIsBonusRound: false,
         isSprintMode: session.mode === "this_or_that",
         turnToken: session.turnToken,
         result: session.lastResult,
@@ -158,7 +160,11 @@ describe("SSR render smoke test across all 5 modes and 3 audiences", () => {
             if (m === "hot_seat") {
               session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
             } else if (m === "most_likely_to") {
-              session = submitTurn(session, session.turnToken, { kind: "most_likely_to", targetPlayerId: players[0].id });
+              session = submitTurn(session, session.turnToken, {
+                kind: "most_likely_to",
+                targetPlayerId: players[0].id,
+                ...(players.length === 2 ? { predictedPartnerVoteId: players[0].id } : {}),
+              });
             } else if (m === "mind_reader") {
               session = submitTurn(session, session.turnToken, {
                 kind: "mind_reader",

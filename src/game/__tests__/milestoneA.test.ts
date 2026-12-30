@@ -9,10 +9,8 @@ import {
 import { drawSessionDeck } from "@/game/deck";
 import {
   HOT_SEAT_GUESS_POINTS,
-  HOT_SEAT_HOST_OPEN_BOOK_2P,
-  HOT_SEAT_HOST_MYSTERY_WILDCARD,
-  HOT_SEAT_HOST_PER_HIT_MULTI,
-  HOT_SEAT_STREAK_BONUS,
+  MOST_LIKELY_2P_AGREE_BONUS,
+  MOST_LIKELY_2P_PREDICT_POINTS,
   MOST_LIKELY_CONSENSUS_POINTS,
   advanceRound,
   createSession,
@@ -69,8 +67,8 @@ describe("Milestone A: Deck & limits", () => {
   });
 });
 
-describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => {
-  it("runs a 2-player Couples Quick game with Open-Book Sync, Streak, and 2x Finale", () => {
+describe("Milestone A: Hot Seat end-to-end (opportunity-normalized fair scoring)", () => {
+  it("scores a 2-player Couples Quick perfect game fairly at 300 vs 300 regardless of turn order", () => {
     const players = makePlayers(2, "Couple");
     let { session } = createSession({
       audience: "couples",
@@ -82,38 +80,34 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
       rng: deterministicRng(),
     });
 
-    // Round 1 (1x): Couple1 host, Couple2 guesses RIGHT
+    // Round 1: Couple1 host, Couple2 guesses RIGHT (1/2 -> 150)
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 2 });
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 2 });
     session = revealRound(session, session.turnToken);
-    expect(session.scores["couple-2"]).toBe(HOT_SEAT_GUESS_POINTS);
-    expect(session.scores["couple-1"]).toBe(HOT_SEAT_HOST_OPEN_BOOK_2P);
+    expect(session.scores["couple-2"]).toBe(150);
+    expect(session.scores["couple-1"]).toBe(0);
     session = advanceRound(session, session.turnToken);
 
-    // Round 2 (1x): Couple2 host, Couple1 guesses RIGHT
+    // Round 2: Couple2 host, Couple1 guesses RIGHT (1/1 -> 300)
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 1 });
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 1 });
     session = revealRound(session, session.turnToken);
-    expect(session.scores["couple-1"]).toBe(HOT_SEAT_HOST_OPEN_BOOK_2P + HOT_SEAT_GUESS_POINTS);
+    expect(session.scores["couple-1"]).toBe(300);
     session = advanceRound(session, session.turnToken);
 
-    // Round 3 (2x Finale Bonus Round!): Couple1 host, Couple2 guesses RIGHT again (doubled guess + doubled streak!)
+    // Round 3 (no 2x Finale bias on Hot Seat): Couple1 host, Couple2 guesses RIGHT (2/2 -> 300)
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 0 });
     session = revealRound(session, session.turnToken);
-    expect(session.lastResult?.isBonusRound).toBe(true);
-    expect(session.scores["couple-2"]).toBe(
-      HOT_SEAT_GUESS_POINTS +
-        HOT_SEAT_HOST_OPEN_BOOK_2P +
-        HOT_SEAT_GUESS_POINTS * 2 +
-        HOT_SEAT_STREAK_BONUS * 2
-    );
+    expect(session.lastResult?.isBonusRound).toBe(false);
+    expect(session.scores["couple-1"]).toBe(HOT_SEAT_GUESS_POINTS * 3);
+    expect(session.scores["couple-2"]).toBe(HOT_SEAT_GUESS_POINTS * 3);
     session = advanceRound(session, session.turnToken);
     expect(session.phase).toBe("FINAL_RESULTS");
 
@@ -122,7 +116,7 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
     expect(computeSurprisingMoment(session)).not.toBeNull();
   });
 
-  it("awards Mystery Wildcard in 5-player game when zero guessers match, and per-hit bonus otherwise", () => {
+  it("tracks Mystery Wildcard flag and awards fair normalized guess scores in a 5-player game", () => {
     const players = makePlayers(5, "Friend");
     let { session } = createSession({
       audience: "friends",
@@ -133,7 +127,7 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
       rng: deterministicRng(),
     });
 
-    // Round 1 (no finale bonus since totalRounds === 2): Everyone misses Friend1
+    // Round 1: Everyone misses Friend1
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 3 });
     for (let i = 1; i < 5; i++) {
@@ -143,13 +137,13 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
     session = revealRound(session, session.turnToken);
     if (session.lastResult?.kind === "hot_seat") {
       expect(session.lastResult.isMysteryWildcard).toBe(true);
-      expect(session.lastResult.hotSeatPointsEarned).toBe(HOT_SEAT_HOST_MYSTERY_WILDCARD);
+      expect(session.lastResult.hotSeatPointsEarned).toBe(0);
     }
-    expect(session.scores["friend-1"]).toBe(HOT_SEAT_HOST_MYSTERY_WILDCARD);
+    expect(session.scores["friend-1"]).toBe(0);
     expect(computeSurprisingMoment(session)?.badge).toBe("Biggest Curveball");
     session = advanceRound(session, session.turnToken);
 
-    // Round 2: 2 guessers match Friend2
+    // Round 2: Friend1 (1 opp, sessionBudget=200) & Friend3 (2 opps, 1/2=100) match Friend2
     session = unlockCurtain(session, session.turnToken);
     session = submitTurn(session, session.turnToken, { kind: "hot_seat", optionIndex: 1 });
     for (let i = 0; i < 4; i++) {
@@ -160,7 +154,11 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
       });
     }
     session = revealRound(session, session.turnToken);
-    expect(session.scores["friend-2"]).toBe(2 * HOT_SEAT_HOST_PER_HIT_MULTI);
+    // queue order for round 2: Friend2(host), Friend3(guess), Friend4(guess), Friend5(guess), Friend1(guess)
+    expect(session.scores["friend-3"]).toBe(100);
+    expect(session.scores["friend-4"]).toBe(100);
+    expect(session.scores["friend-5"]).toBe(0);
+    expect(session.scores["friend-1"]).toBe(0);
   });
 
   it("ignores duplicate / stale turnToken taps on unlock, submit, reveal, and advance", () => {
@@ -197,7 +195,7 @@ describe("Milestone A: Hot Seat end-to-end (with 2x Finale Bonus Round)", () => 
 });
 
 describe("Milestone A: Who's Most Likely To end-to-end", () => {
-  it("handles 2-player consensus AND 1-1 split cleanly with tied leaderboard", () => {
+  it("handles 2-player Vote & Predict consensus AND split rounds with clear winner or genuine tie", () => {
     const players = makePlayers(2, "Duo");
     let { session } = createSession({
       audience: "couples",
@@ -208,19 +206,23 @@ describe("Milestone A: Who's Most Likely To end-to-end", () => {
       rng: deterministicRng(),
     });
 
+    // Round 1: Both vote duo-1 AND both predict duo-1 (100 + 50 = 150 each)
     for (let i = 0; i < 2; i++) {
       session = unlockCurtain(session, session.turnToken);
       session = submitTurn(session, session.turnToken, {
         kind: "most_likely_to",
         targetPlayerId: "duo-1",
+        predictedPartnerVoteId: "duo-1",
       });
     }
     session = revealRound(session, session.turnToken);
-    expect(session.scores["duo-1"]).toBe(MOST_LIKELY_CONSENSUS_POINTS);
-    expect(session.scores["duo-2"]).toBe(MOST_LIKELY_CONSENSUS_POINTS);
+    const agreePerfect = MOST_LIKELY_2P_PREDICT_POINTS + MOST_LIKELY_2P_AGREE_BONUS;
+    expect(session.scores["duo-1"]).toBe(agreePerfect);
+    expect(session.scores["duo-2"]).toBe(agreePerfect);
     expect(session.lastResult?.kind === "most_likely_to" && session.lastResult.isUnanimous).toBe(true);
     session = advanceRound(session, session.turnToken);
 
+    // Round 2: Split votes (duo-1 votes duo-2, duo-2 votes duo-1); ONLY duo-1 predicts right!
     for (let i = 0; i < 2; i++) {
       const actor = getCurrentActor(session)!;
       const other = players.find((p) => p.id !== actor.playerId)!;
@@ -228,16 +230,20 @@ describe("Milestone A: Who's Most Likely To end-to-end", () => {
       session = submitTurn(session, session.turnToken, {
         kind: "most_likely_to",
         targetPlayerId: other.id,
+        predictedPartnerVoteId: "duo-1",
       });
     }
     session = revealRound(session, session.turnToken);
     expect(session.lastResult?.kind === "most_likely_to" && session.lastResult.isTotalChaos).toBe(true);
+    expect(session.scores["duo-1"]).toBe(agreePerfect + MOST_LIKELY_2P_PREDICT_POINTS);
+    expect(session.scores["duo-2"]).toBe(agreePerfect);
     session = advanceRound(session, session.turnToken);
 
     const board = buildLeaderboard(session);
+    expect(board[0].player.id).toBe("duo-1");
     expect(board[0].rank).toBe(1);
-    expect(board[1].rank).toBe(1);
-    expect(board[0].isTied).toBe(true);
+    expect(board[0].isTied).toBe(false);
+    expect(board[1].rank).toBe(2);
   });
 
   it("handles tied 2-way winners in 4-player game and full 16-player Family session", () => {

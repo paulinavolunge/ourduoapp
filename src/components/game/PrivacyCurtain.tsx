@@ -21,6 +21,7 @@ interface PrivacyCurtainProps {
   totalRounds: number;
   isBonusRound: boolean;
   isSprintMode?: boolean;
+  isTwoPlayer?: boolean;
   turnToken: number;
   muted: boolean;
   onToggleMute: () => void;
@@ -31,7 +32,8 @@ interface PrivacyCurtainProps {
 function getRoleLabel(
   cardMode: PlayableCardMode,
   actor: TurnActor,
-  targetName?: string
+  targetName?: string,
+  isTwoPlayer = false
 ): { pill: string; shortHint: string } {
   if (cardMode === "hot_seat") {
     return actor.role === "hot_seat"
@@ -39,6 +41,9 @@ function getRoleLabel(
       : { pill: `Guess ${targetName ?? "them"}`, shortHint: `Pick what ${targetName ?? "they"} chose.` };
   }
   if (cardMode === "most_likely_to") {
+    if (isTwoPlayer) {
+      return { pill: "Vote & Predict", shortHint: "Vote first, then guess their vote." };
+    }
     return { pill: "Secret Vote", shortHint: "Tap who fits best." };
   }
   if (cardMode === "mind_reader") {
@@ -60,6 +65,7 @@ export function PrivacyCurtain({
   totalRounds,
   isBonusRound,
   isSprintMode = false,
+  isTwoPlayer = false,
   turnToken,
   muted,
   onToggleMute,
@@ -75,7 +81,7 @@ export function PrivacyCurtain({
     return () => window.clearTimeout(id);
   }, [turnToken]);
 
-  const role = getRoleLabel(cardMode, actor, targetPlayer?.name);
+  const role = getRoleLabel(cardMode, actor, targetPlayer?.name, isTwoPlayer);
   const showHint = roundIndex === 0;
 
   return (

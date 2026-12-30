@@ -266,6 +266,16 @@ export function drawSessionDeck(
       }
     }
 
+    // Never place hot_seat on the 2x Finale slot so every player competes equally in the finale
+    if (deck.length >= 3 && deck[deck.length - 1].mode === "hot_seat") {
+      for (let i = deck.length - 2; i >= 0; i--) {
+        if (deck[i].mode !== "hot_seat") {
+          [deck[i], deck[deck.length - 1]] = [deck[deck.length - 1], deck[i]];
+          break;
+        }
+      }
+    }
+
     const reserve = [
       ...shuffleArray(unseenRes, rng),
       ...shuffleArray(olderRes, rng),

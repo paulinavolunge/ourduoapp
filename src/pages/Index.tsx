@@ -301,6 +301,17 @@ export default function Index() {
       : undefined;
   const question = getCurrentQuestion(session);
 
+  const nextRoundIdx = session.roundIndex + 1;
+  const nextRoundCardMode =
+    session.mode === "party_mix"
+      ? session.questions[nextRoundIdx]?.mode
+      : session.mode;
+  const nextIsBonusRound =
+    session.totalRounds >= 3 &&
+    nextRoundIdx === session.totalRounds - 1 &&
+    session.mode !== "this_or_that" &&
+    nextRoundCardMode !== "hot_seat";
+
   return (
     <>
       {session.phase === "HANDOFF" && actor && currentPlayer && (
@@ -314,6 +325,7 @@ export default function Index() {
           totalRounds={session.totalRounds}
           isBonusRound={bonusRound}
           isSprintMode={session.mode === "this_or_that"}
+          isTwoPlayer={session.players.length === 2}
           turnToken={session.turnToken}
           muted={muted}
           onToggleMute={handleToggleMute}
@@ -355,6 +367,7 @@ export default function Index() {
           roundIndex={session.roundIndex}
           totalRounds={session.totalRounds}
           isBonusRound={bonusRound}
+          nextIsBonusRound={nextIsBonusRound}
           isSprintMode={session.mode === "this_or_that"}
           turnToken={session.turnToken}
           result={session.lastResult}

@@ -21,6 +21,7 @@ import {
   type MindReaderSubmission,
   type MostLikelyRoundResult,
   type MostLikelySubmission,
+  type MostLikelyTwoPlayerRead,
   type PlayableCardMode,
   type Player,
   type PlayerStats,
@@ -34,6 +35,8 @@ export const HOT_SEAT_HOST_OPEN_BOOK_2P = 50;
 export const HOT_SEAT_HOST_PER_HIT_MULTI = 40;
 export const HOT_SEAT_HOST_MYSTERY_WILDCARD = 50;
 export const MOST_LIKELY_CONSENSUS_POINTS = 100;
+export const MOST_LIKELY_2P_PREDICT_POINTS = 100;
+export const MOST_LIKELY_2P_AGREE_BONUS = 50;
 export const MIND_READER_HIT_POINTS = 120;
 export const MIND_READER_TARGET_BONUS_2P = 30;
 export const MIND_READER_TARGET_BONUS_MULTI = 25;
@@ -55,8 +58,23 @@ export function getActiveRoundMode(session: GameSessionState): PlayableCardMode 
   return session.mode;
 }
 
+export function getHotSeatRoundIndices(session: GameSessionState): number[] {
+  if (session.mode === "hot_seat") {
+    return session.questions.map((_, idx) => idx);
+  }
+  if (session.mode === "party_mix") {
+    const indices: number[] = [];
+    session.questions.forEach((q, idx) => {
+      if (q.mode === "hot_seat") indices.push(idx);
+    });
+    return indices;
+  }
+  return [];
+}
+
 export function isFinaleBonusRound(session: GameSessionState): boolean {
   if (session.mode === "this_or_that") return false;
+  if (getActiveRoundMode(session) === "hot_seat") return false;
   return session.totalRounds >= 3 && session.roundIndex === session.totalRounds - 1;
 }
 
@@ -331,6 +349,14 @@ export function submitTurn(
   } else if (cardMode === "most_likely_to") {
     if (submission.kind !== "most_likely_to") return session;
     if (!session.players.some((p) => p.id === submission.targetPlayerId)) return session;
+    if (session.players.length === 2) {
+      if (
+        !submission.predictedPartnerVoteId ||
+        !session.players.some((p) => p.id === submission.predictedPartnerVoteId)
+      ) {
+        return session;
+      }
+    }
   } else if (cardMode === "mind_reader") {
     if (submission.kind !== "mind_reader") return session;
     const q = getCurrentQuestion(session);
@@ -439,8 +465,31 @@ function evaluateHotSeatRound(session: GameSessionState): {
       : undefined;
   const hostSubmission = session.submissions[hotSeatPlayer.id] as HotSeatSubmission;
   const secretOptionIndex = hostSubmission.optionIndex;
-  const isBonusRound = isFinaleBonusRound(session);
-  const mult = isBonusRound ? 2 : 1;
+  const isBonusRound = false;
+
+  const hotSeatIndices = getHotSeatRoundIndices(session);
+  const K = Math.max(1, hotSeatIndices.length);
+  const sessionBudget = K * HOT_SEAT_GUESS_POINTS;
+
+  const countGuessOpportunities = (pid: string): number => {
+    let opps = 0;
+    for (let occ = 0; occ < K; occ++) {
+      const hostId = session.players[occ % session.players.length].id;
+      if (hostId !== pid) opps += 1;
+    }
+    return opps;
+  };
+
+  const countPriorHotSeatHits = (pid: string): number => {
+    let hits = 0;
+    for (const r of session.roundHistory) {
+      if (r.kind === "hot_seat") {
+        const g = r.guesses.find((entry) => entry.playerId === pid);
+        if (g?.correct) hits += 1;
+      }
+    }
+    return hits;
+  };
 
   const scores = { ...session.scores };
   const stats: Record<string, PlayerStats> = {};
@@ -457,17 +506,19 @@ function evaluateHotSeatRound(session: GameSessionState): {
     const pStats = stats[actor.playerId];
     pStats.predictionAttempts += 1;
 
-    let streakBonus = 0;
+    const streakBonus = 0;
     let pointsEarned = 0;
 
     if (correct) {
       correctCount += 1;
       pStats.correctPredictions += 1;
-      if (pStats.hotStreak >= 1) {
-        streakBonus = HOT_SEAT_STREAK_BONUS * mult;
-      }
       pStats.hotStreak += 1;
-      pointsEarned = HOT_SEAT_GUESS_POINTS * mult + streakBonus;
+
+      const opps = Math.max(1, countGuessOpportunities(actor.playerId));
+      const prevHits = countPriorHotSeatHits(actor.playerId);
+      pointsEarned =
+        Math.round((sessionBudget * (prevHits + 1)) / opps) -
+        Math.round((sessionBudget * prevHits) / opps);
       scores[actor.playerId] = (scores[actor.playerId] ?? 0) + pointsEarned;
     } else {
       pStats.hotStreak = 0;
@@ -487,14 +538,16 @@ function evaluateHotSeatRound(session: GameSessionState): {
   const isMysteryWildcard = !isTwoPlayer && correctCount === 0;
   const isAllCorrect = totalGuessers > 0 && correctCount === totalGuessers;
 
-  let hotSeatPointsEarned = 0;
-  if (isTwoPlayer) {
-    hotSeatPointsEarned = correctCount === 1 ? HOT_SEAT_HOST_OPEN_BOOK_2P * mult : 0;
-  } else if (isMysteryWildcard) {
-    hotSeatPointsEarned = HOT_SEAT_HOST_MYSTERY_WILDCARD * mult;
-  } else {
-    hotSeatPointsEarned = correctCount * HOT_SEAT_HOST_PER_HIT_MULTI * mult;
-  }
+  // When K >= 2 (all standalone Quick/Full Hot Seat games and multi-Hot-Seat Party Mix),
+  // every player gets guessing opportunities normalized to the exact same sessionBudget,
+  // so host bonus is 0 (no turn-order skew or dependency on others' guesses).
+  // When K === 1 (e.g. a 1-Hot-Seat-card Party Mix or single-round test), the host has 0
+  // guessing opportunities, so award proportional share of HOT_SEAT_GUESS_POINTS.
+  const hostGuessOpps = countGuessOpportunities(hotSeatPlayer.id);
+  const hotSeatPointsEarned =
+    hostGuessOpps === 0 && totalGuessers > 0
+      ? Math.round((HOT_SEAT_GUESS_POINTS * correctCount) / totalGuessers)
+      : 0;
 
   scores[hotSeatPlayer.id] = (scores[hotSeatPlayer.id] ?? 0) + hotSeatPointsEarned;
   stats[hotSeatPlayer.id].timesInHotSeatOrTarget += 1;
@@ -591,7 +644,56 @@ function evaluateMostLikelyRound(session: GameSessionState): {
     scoreDeltas[p.id] = 0;
   }
 
-  if (!isTotalChaos) {
+  let twoPlayerReads: MostLikelyTwoPlayerRead[] | undefined;
+
+  if (isTwoPlayer) {
+    const [p1, p2] = session.players;
+    const sub1 = session.submissions[p1.id] as MostLikelySubmission;
+    const sub2 = session.submissions[p2.id] as MostLikelySubmission;
+    const agreed = sub1.targetPlayerId === sub2.targetPlayerId;
+
+    const buildRead = (
+      self: Player,
+      partner: Player,
+      selfSub: MostLikelySubmission,
+      partnerSub: MostLikelySubmission
+    ): MostLikelyTwoPlayerRead => {
+      const predictionCorrect =
+        selfSub.predictedPartnerVoteId === partnerSub.targetPlayerId;
+      const pts =
+        ((predictionCorrect ? MOST_LIKELY_2P_PREDICT_POINTS : 0) +
+          (agreed ? MOST_LIKELY_2P_AGREE_BONUS : 0)) *
+        mult;
+
+      scores[self.id] = (scores[self.id] ?? 0) + pts;
+      scoreDeltas[self.id] = pts;
+      stats[self.id].predictionAttempts += 1;
+      stats[partner.id].timesInHotSeatOrTarget += 1;
+      if (predictionCorrect) {
+        stats[self.id].correctPredictions += 1;
+        stats[partner.id].timesPredictedCorrectly += 1;
+      }
+      if (agreed) {
+        stats[self.id].consensusHits += 1;
+      }
+
+      return {
+        playerId: self.id,
+        partnerId: partner.id,
+        votedForId: selfSub.targetPlayerId,
+        predictedPartnerVoteId: selfSub.predictedPartnerVoteId ?? "",
+        actualPartnerVoteId: partnerSub.targetPlayerId,
+        predictionCorrect,
+        agreedWithPartner: agreed,
+        pointsEarned: pts,
+      };
+    };
+
+    twoPlayerReads = [
+      buildRead(p1, p2, sub1, sub2),
+      buildRead(p2, p1, sub2, sub1),
+    ];
+  } else if (!isTotalChaos) {
     for (const wId of winnerIds) {
       for (const voterId of votersByTarget[wId]) {
         const pts = MOST_LIKELY_CONSENSUS_POINTS * mult;
@@ -652,6 +754,7 @@ function evaluateMostLikelyRound(session: GameSessionState): {
       isUnanimous,
       isBonusRound,
       scoreDeltas,
+      twoPlayerReads,
       commentary,
     },
     scores,
@@ -920,11 +1023,16 @@ export function advanceRound(
       ? session.questions[nextRoundIndex].mode
       : session.mode;
 
+  const queueRoundIndex =
+    nextCardMode === "hot_seat"
+      ? Math.max(0, getHotSeatRoundIndices(session).indexOf(nextRoundIndex))
+      : nextRoundIndex;
+
   return {
     ...session,
     roundIndex: nextRoundIndex,
     phase: "HANDOFF",
-    turnQueue: buildTurnQueue(nextCardMode, session.players, nextRoundIndex),
+    turnQueue: buildTurnQueue(nextCardMode, session.players, queueRoundIndex),
     turnIndex: 0,
     submissions: {},
     lastResult: null,

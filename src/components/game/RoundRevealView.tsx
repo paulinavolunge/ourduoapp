@@ -26,6 +26,7 @@ interface RoundRevealViewProps {
   roundIndex: number;
   totalRounds: number;
   isBonusRound: boolean;
+  nextIsBonusRound?: boolean;
   isSprintMode?: boolean;
   turnToken: number;
   result: RoundResult | null;
@@ -75,6 +76,7 @@ export function RoundRevealView({
   roundIndex,
   totalRounds,
   isBonusRound,
+  nextIsBonusRound = false,
   isSprintMode = false,
   turnToken,
   result,
@@ -141,7 +143,9 @@ export function RoundRevealView({
     if (result.kind === "hot_seat") {
       isCelebration = result.guesses.some((g) => g.correct);
     } else if (result.kind === "most_likely_to") {
-      isCelebration = !result.isTotalChaos;
+      isCelebration =
+        !result.isTotalChaos ||
+        Boolean(result.twoPlayerReads?.some((r) => r.predictionCorrect));
     } else if (result.kind === "mind_reader") {
       isCelebration = result.entries.some((e) => e.correct);
     } else if (result.kind === "this_or_that") {
@@ -472,6 +476,62 @@ export function RoundRevealView({
                 );
               })}
             </div>
+
+            {result.twoPlayerReads && result.twoPlayerReads.length > 0 && (
+              <div className="soft-card rounded-[2rem] p-4 space-y-2.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider opacity-60 px-1">
+                  Vote Predictions
+                </p>
+                {result.twoPlayerReads.map((read, idx) => {
+                  const predictor = getPlayer(read.playerId);
+                  const partner = getPlayer(read.partnerId);
+                  const guessed = getPlayer(read.predictedPartnerVoteId);
+                  const actual = getPlayer(read.actualPartnerVoteId);
+                  return (
+                    <motion.div
+                      key={read.playerId}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: 0.16 + idx * 0.08 }}
+                      className={cn(
+                        "flex items-start gap-3 rounded-2xl p-3 border-2",
+                        read.predictionCorrect
+                          ? "border-emerald-400 bg-emerald-50"
+                          : "border-black/5 bg-white/80"
+                      )}
+                    >
+                      <ExpressiveAvatar
+                        avatar={predictor?.emoji ?? "fox"}
+                        size={38}
+                        reaction={read.predictionCorrect ? "excited" : "shocked"}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-extrabold aud-ink-dark">
+                            {predictor?.name}
+                          </p>
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-0.5 rounded-full px-2.5 py-0.5 text-xs font-extrabold shrink-0",
+                              read.pointsEarned > 0
+                                ? "bg-emerald-600 text-white"
+                                : "bg-black/10 aud-ink-dark/70"
+                            )}
+                          >
+                            +{read.pointsEarned}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs font-bold aud-ink-dark/80 leading-snug">
+                          Guessed {partner?.name} picked{" "}
+                          <span className="aud-ink-dark font-extrabold">{guessed?.name}</span>
+                          {!read.predictionCorrect && actual ? ` (actually ${actual.name})` : " ✓"}
+                        </p>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            )}
           </motion.main>
         )}
 
@@ -640,7 +700,7 @@ export function RoundRevealView({
               </>
             ) : (
               <>
-                {roundIndex + 2 === totalRounds && totalRounds >= 3
+                {nextIsBonusRound
                   ? "Next: 2× Finale Round!"
                   : `Next Round (${roundIndex + 2}/${totalRounds})`}
                 <ArrowRight className="h-5 w-5" />

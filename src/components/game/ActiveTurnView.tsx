@@ -74,6 +74,11 @@ export function ActiveTurnView({
   const [mrOwn, setMrOwn] = useState<number | null>(null);
   const [mrPredict, setMrPredict] = useState<number | null>(null);
 
+  // 2-player Most Likely To 2-substep Vote + Predict state
+  const isTwoPlayerML = cardMode === "most_likely_to" && players.length === 2;
+  const [mlStep, setMlStep] = useState<"vote" | "predict">("vote");
+  const [mlOwnVote, setMlOwnVote] = useState<string | null>(null);
+
   // Blitz rapid sprint state
   const [blitzIdx, setBlitzIdx] = useState(0);
   const [blitzPicks, setBlitzPicks] = useState<BlitzPick[]>([]);
@@ -97,6 +102,8 @@ export function ActiveTurnView({
     setMrStep("own");
     setMrOwn(null);
     setMrPredict(null);
+    setMlStep("vote");
+    setMlOwnVote(null);
     setBlitzIdx(0);
     setBlitzPicks([]);
     setElapsedMs(0);
@@ -144,6 +151,30 @@ export function ActiveTurnView({
 
   const handleMostLikelyTap = (targetPlayerId: string) => {
     if (lockedChoice !== null) return;
+    if (isTwoPlayerML) {
+      if (mlStep === "vote") {
+        setMlOwnVote(targetPlayerId);
+        sound.tap();
+        haptics.light();
+        clearTimer();
+        actionTimeoutRef.current = window.setTimeout(() => {
+          setMlStep("predict");
+        }, 190);
+      } else if (mlOwnVote) {
+        setLockedChoice(targetPlayerId);
+        sound.lockIn();
+        haptics.medium();
+        clearTimer();
+        actionTimeoutRef.current = window.setTimeout(() => {
+          onSubmit(turnToken, {
+            kind: "most_likely_to",
+            targetPlayerId: mlOwnVote,
+            predictedPartnerVoteId: targetPlayerId,
+          });
+        }, 220);
+      }
+      return;
+    }
     setLockedChoice(targetPlayerId);
     sound.lockIn();
     haptics.medium();
@@ -347,28 +378,70 @@ export function ActiveTurnView({
           </main>
         )}
 
-        {/* MOST LIKELY TO — 1-Tap Auto-Lock */}
+        {/* MOST LIKELY TO — 1-Tap Vote (or 2-Step Vote + Predict for 2 players) */}
         {cardMode === "most_likely_to" && (
           <main className="flex flex-1 flex-col">
+            {isTwoPlayerML && (
+              <div className="mb-3 flex items-center gap-2">
+                <div
+                  className={cn(
+                    "h-2 flex-1 rounded-full transition-colors",
+                    mlStep === "vote" ? "aud-gradient-bg" : "bg-emerald-500"
+                  )}
+                />
+                <div
+                  className={cn(
+                    "h-2 flex-1 rounded-full transition-colors",
+                    mlStep === "predict" ? "aud-gradient-bg" : "bg-white/70"
+                  )}
+                />
+              </div>
+            )}
+
             <motion.div
-              key={question.id}
+              key={`${question.id}-${isTwoPlayerML ? mlStep : "vote"}`}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               className="soft-card rounded-[2rem] p-5 mb-4"
             >
               <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="rounded-full aud-tint-bg px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider">
-                  Secret Vote
+                  {isTwoPlayerML
+                    ? mlStep === "vote"
+                      ? "1 of 2 · Your Vote"
+                      : `2 of 2 · Predict ${partnerPlayer?.name ?? "Partner"}`
+                    : "Secret Vote"}
                 </span>
-                {isBonusRound && (
-                  <span className="rounded-full aud-accent-pill px-2.5 py-0.5 text-[10px] font-extrabold">
-                    2× PTS
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {isTwoPlayerML && mlStep === "predict" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sound.tap();
+                        setMlStep("vote");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-extrabold aud-text"
+                    >
+                      <ArrowLeft className="h-3 w-3" /> Back
+                    </button>
+                  )}
+                  {isBonusRound && (
+                    <span className="rounded-full aud-accent-pill px-2.5 py-0.5 text-[10px] font-extrabold">
+                      2× PTS
+                    </span>
+                  )}
+                </div>
               </div>
-              <h1 className="font-display text-[1.48rem] leading-[1.18] font-bold aud-ink-dark">
-                {question.prompt}
+              <h1 className="font-display text-[1.42rem] leading-[1.18] font-bold aud-ink-dark">
+                {isTwoPlayerML && mlStep === "predict"
+                  ? `Who did ${partnerPlayer?.name ?? "they"} vote for?`
+                  : question.prompt}
               </h1>
+              {isTwoPlayerML && mlStep === "predict" && (
+                <p className="mt-2 text-xs font-bold opacity-65 aud-ink-dark leading-snug">
+                  {question.prompt}
+                </p>
+              )}
             </motion.div>
 
             <div
@@ -379,13 +452,17 @@ export function ActiveTurnView({
               )}
             >
               {players.map((candidate) => {
-                const selected = lockedChoice === candidate.id;
+                const selected = isTwoPlayerML
+                  ? mlStep === "vote"
+                    ? mlOwnVote === candidate.id
+                    : lockedChoice === candidate.id
+                  : lockedChoice === candidate.id;
                 const isSelf = candidate.id === player.id;
                 return (
                   <motion.button
                     key={candidate.id}
                     type="button"
-                    id={`vote-${candidate.id}`}
+                    id={isTwoPlayerML ? `ml-${mlStep}-${candidate.id}` : `vote-${candidate.id}`}
                     whileTap={{ scale: 0.97 }}
                     disabled={lockedChoice !== null}
                     onClick={() => handleMostLikelyTap(candidate.id)}
